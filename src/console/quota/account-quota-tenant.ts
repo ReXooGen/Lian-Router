@@ -1,6 +1,6 @@
 import { t } from "elysia";
 import type { Elysia } from "elysia";
-import { and, eq, inArray, isNull, or } from "drizzle-orm";
+import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { providerAccounts, providers } from "../../persistence/schema";
 import { providerDisplayName } from "../../providers/provider-metadata";
 import { requireTenantScope } from "../shared/errors";
@@ -54,7 +54,6 @@ import {
   readCheckinState as readXingchiCheckinState,
   readProfile as readXingchiProfile,
   refreshAccount as refreshXingchiAccount,
-  refreshAllAccounts as refreshXingchiAccounts,
 } from "../../providers/integrations/xingchi/xingchi-session";
 import { readXingchiAccountStats } from "../../providers/integrations/xingchi/xingchi-stats";
 import {
@@ -229,6 +228,16 @@ async function readObservedCredits(
     return null;
   }
 }
+/** Only vendor-verified account_email values confer ownership; labels never do. */
+function xingchiAccountEmails(accounts: readonly { email: string | null }[]): Set<string> {
+  const emails = new Set<string>();
+  for (const account of accounts) {
+    const email = account.email?.trim().toLowerCase() ?? "";
+    if (email.length > 0) emails.add(email);
+  }
+  return emails;
+}
+
 
 /**
  * Registers the tenant-scoped account/quota routes onto `app`. Every route here
@@ -241,6 +250,19 @@ export function registerAccountQuotaTenantRoutes(
   refreshDeps: QuotaRefreshDeps,
 ): void {
   const { db, accessResolver, redis, snapshotInvalidator, auditRecorder, providerRegistry } = deps;
+  const readOwnedXingchiAccounts = (tenantId: string) => db
+    .select({
+      id: providerAccounts.id,
+      email: providerAccounts.accountEmail,
+      label: providerAccounts.label,
+      status: providerAccounts.status,
+      hasCredential: sql<boolean>`${providerAccounts.credentialCiphertext} is not null`,
+    })
+    .from(providerAccounts)
+    .where(and(
+      eq(providerAccounts.tenantId, tenantId),
+      eq(providerAccounts.providerId, "xingchi"),
+    ));
   app
     .get("/quota/overview", async ({ request }) => {
       const access = requireTenantScope(accessResolver(request), "dashboard:read");
@@ -363,32 +385,21 @@ export function registerAccountQuotaTenantRoutes(
       const access = requireTenantScope(accessResolver(request), "dashboard:read");
       const [snapshot, stored, sessions] = await Promise.all([
         readXingchiBalanceSnapshot(),
-        db
-          .select({
-            id: providerAccounts.id,
-            email: providerAccounts.accountEmail,
-            label: providerAccounts.label,
-            status: providerAccounts.status,
-            credentialCiphertext: providerAccounts.credentialCiphertext,
-          })
-          .from(providerAccounts)
-          .where(
-            and(
-              eq(providerAccounts.tenantId, access.tenantId),
-              eq(providerAccounts.providerId, "xingchi"),
-            ),
-          ),
+        readOwnedXingchiAccounts(access.tenantId),
         listXingchiSessions(),
       ]);
+      const allowedEmails = xingchiAccountEmails(stored);
+      const ownedSessions = sessions.filter((session) => allowedEmails.has(session.email.trim().toLowerCase()));
+      const ownedSnapshot = (snapshot?.accounts ?? []).filter((account) => allowedEmails.has(account.email.trim().toLowerCase()));
       // The token and its expiry travel together: a live read needs to know
       // whether the access token can still answer before it spends a request,
       // and whether a refresh token exists to rescue it if it cannot.
       const tokensByEmail = new Map<string, XingchiSessionToken>();
-      for (const session of sessions) {
+      for (const session of ownedSessions) {
         const token =
           typeof session.access_token === "string" ? session.access_token.trim() : "";
         if (token.length === 0) continue;
-        tokensByEmail.set(session.email.toLowerCase(), {
+        tokensByEmail.set(session.email.trim().toLowerCase(), {
           access: token,
           refresh: typeof session.refresh_token === "string" ? session.refresh_token : "",
           expiresAt:
@@ -396,15 +407,16 @@ export function registerAccountQuotaTenantRoutes(
         });
       }
       const merged = mergeXingchiAccounts(
-        snapshot?.accounts ?? [],
+        ownedSnapshot,
         stored.map((row) => ({
           id: row.id,
           email: row.email,
           label: row.label,
           status: row.status,
-          hasCredential: row.credentialCiphertext !== null,
+          hasCredential: row.hasCredential,
         })),
-        sessions.map((session) => session.email),
+        ownedSessions.map((session) => session.email),
+        { matchLabels: false },
       );
       // A freshly linked session has no snapshot row yet, and an account
       // linked by pasting an access token never gets one: the host timer
@@ -417,10 +429,9 @@ export function registerAccountQuotaTenantRoutes(
         checkin: (token) => readXingchiCheckinState(token),
       });
       const accountRead = await liveReads.hydrate(merged.accounts, tokensByEmail);
-      const unboundRead = await liveReads.hydrate(merged.unboundSessions, tokensByEmail);
       const accounts = accountRead.rows;
-      const unboundSessions = unboundRead.rows;
-      const readAt = unboundRead.readAt ?? accountRead.readAt;
+      const unboundSessions: [] = [];
+      const readAt = accountRead.readAt;
       if (readAt !== null) {
         try {
           // Write the read back so the timer, the card and the auto-claim pass
@@ -430,10 +441,7 @@ export function registerAccountQuotaTenantRoutes(
           // The response is still true; only the cache write was lost.
         }
       }
-      const live = [
-        ...accounts.filter((account) => account.auth === "session"),
-        ...unboundSessions,
-      ];
+      const live = accounts.filter((account) => account.auth === "session");
       return {
         ...merged,
         accounts,
@@ -441,7 +449,7 @@ export function registerAccountQuotaTenantRoutes(
         totalBalance: live.reduce((sum, account) => sum + (account.balance ?? 0), 0),
         healthy: live.filter((account) => account.error === null).length,
         total: accounts.length,
-        updatedAt: readAt ?? snapshot?.updatedAt ?? null,
+        updatedAt: readAt ?? (ownedSnapshot.length > 0 ? snapshot?.updatedAt ?? null : null),
       };
     })
     .get("/quota/xingchi-account-link", async ({ request }) => {
@@ -582,11 +590,16 @@ export function registerAccountQuotaTenantRoutes(
       "/quota/xingchi-account-stats",
       { query: t.Object({ email: t.String() }) },
       async ({ request, query, set }) => {
-        requireTenantScope(accessResolver(request), "dashboard:read");
-        const email = query.email.trim();
+        const access = requireTenantScope(accessResolver(request), "dashboard:read");
+        const email = query.email.trim().toLowerCase();
         if (email.length === 0) {
           set.status = 400;
           return { error: "email is required", code: "invalid_request" };
+        }
+        const allowedEmails = xingchiAccountEmails(await readOwnedXingchiAccounts(access.tenantId));
+        if (!allowedEmails.has(email)) {
+          set.status = 404;
+          return { error: `xingchi account ${email} not found`, code: "not_found" };
         }
         // One account, one rotation: the stats dialog reads a single address,
         // so the other stored refresh tokens are left untouched.
@@ -614,11 +627,16 @@ export function registerAccountQuotaTenantRoutes(
       },
     )
     .get("/quota/xingchi-checkin", async ({ request }) => {
-      requireTenantScope(accessResolver(request), "dashboard:read");
-      const snapshot = await readXingchiBalanceSnapshot();
+      const access = requireTenantScope(accessResolver(request), "dashboard:read");
+      const [snapshot, stored] = await Promise.all([
+        readXingchiBalanceSnapshot(),
+        readOwnedXingchiAccounts(access.tenantId),
+      ]);
+      const allowedEmails = xingchiAccountEmails(stored);
+      const accounts = (snapshot?.accounts ?? []).filter((account) => allowedEmails.has(account.email.trim().toLowerCase()));
       return {
-        available: snapshot !== null,
-        accounts: (snapshot?.accounts ?? []).map((account) => ({
+        available: accounts.length > 0,
+        accounts: accounts.map((account) => ({
           email: account.email,
           checkin: account.checkin,
           error: account.error,
@@ -631,16 +649,24 @@ export function registerAccountQuotaTenantRoutes(
         body: t.Optional(t.Object({ email: t.Optional(t.String()) })),
       },
       async ({ request, body, set }) => {
-        requireTenantScope(accessResolver(request), "dashboard:write");
-        const requestedEmail = body?.email ?? null;
-        const outcomes = await refreshXingchiAccounts();
-        const matching =
-          requestedEmail === null
-            ? outcomes
-            : outcomes.filter((outcome) => outcome.email === requestedEmail);
-        if (requestedEmail !== null && matching.length === 0) {
+        const access = requireTenantScope(accessResolver(request), "dashboard:write");
+        const allowedEmails = xingchiAccountEmails(await readOwnedXingchiAccounts(access.tenantId));
+        const requestedEmail = body?.email?.trim().toLowerCase() ?? null;
+        const targets = requestedEmail === null
+          ? [...allowedEmails]
+          : allowedEmails.has(requestedEmail) ? [requestedEmail] : [];
+        if (targets.length === 0) {
           set.status = 404;
-          return { error: `xingchi account ${requestedEmail} not found`, code: "not_found" };
+          return { error: `xingchi account${requestedEmail === null ? "" : ` ${requestedEmail}`} not found`, code: "not_found" };
+        }
+        const matching = [];
+        for (const email of targets) {
+          const outcome = await refreshXingchiAccount(email);
+          if (outcome !== null) matching.push(outcome);
+        }
+        if (matching.length === 0) {
+          set.status = 404;
+          return { error: `xingchi account${requestedEmail === null ? "" : ` ${requestedEmail}`} not found`, code: "not_found" };
         }
         // A rotation that failed is a result, not an absence: skipping it made
         // an all-dead pass answer `ok: true` over an empty list.
@@ -648,8 +674,8 @@ export function registerAccountQuotaTenantRoutes(
       },
     )
     .get("/quota/xingchi-auto-claim", async ({ request }) => {
-      requireTenantScope(accessResolver(request), "dashboard:read");
-      return describeXingchiAutoClaim(db);
+      const access = requireTenantScope(accessResolver(request), "dashboard:read");
+      return describeXingchiAutoClaim(db, access.tenantId);
     })
     .post(
       "/quota/xingchi-auto-claim",

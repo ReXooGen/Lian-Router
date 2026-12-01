@@ -270,6 +270,10 @@ export const PROVIDER_CAPABILITIES = {
     loadModels: async () => (await import("./integrations/configured-openai-providers")).GMI_MODELS,
     loadModelDiscovery: openAIModelDiscovery("gmi", { headers: (credential) => ({ authorization: `Bearer ${credential}` }) }),
   },
+  xingchi: {
+    ...configuredProvider("xingchi"),
+    endpointPathsByWireFamily: GENERIC_API_KEY_SPECS.xingchi.endpoint_paths_by_wire_family!,
+  },
   opencodeft: {
     // Only the families this tier's catalog actually declares. The tier's sole
     // Messages model (`union-alpha`) is dead upstream (400 "Model is

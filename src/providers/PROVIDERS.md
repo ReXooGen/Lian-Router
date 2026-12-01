@@ -27,6 +27,41 @@ src/providers/
   integrations/           one module (or directory) per provider: adapters, OAuth, quota, CLI-version quirks
 ```
 
+## Xingchi bundled provider
+
+`xingchi` is reserved for the bundled **Xingchi** provider on every installation. Its canonical
+base is `https://api.xingchiapi.com/v1`, default wire family is Responses, and an API-key account
+is required. The shared OpenAI-compatible adapter sends bearer authentication and uses `/responses`
+relative to that versioned root. Model discovery is lazy and credential-scoped: `GET /v1/models`
+uses the selected account's bearer key, the existing model-family inference and endpoint normalization,
+and the existing per-account catalog synchronization. There is no static roster or public-key fallback.
+The existing CLI identity headers, 100-assistant-turn folding and per-account system-prompt/protocol
+paths remain unchanged.
+
+Migration `0033_xingchi_bundled_provider.sql` promotes an existing canonical row **in place** before
+bundled seeding: it clears only the exact canonical custom base URL, makes the provider global, and
+sets the Responses/account-required defaults. It never rewrites account ownership, credentials,
+health, account model catalogs, prompts, discovered model rows, or routing settings. A global provider
+does not make its tenant-owned accounts global. An icon-only compatibility profile is retained;
+custom headers, query parameters, endpoints, invalid icons, alternate origins and incompatible wire
+defaults fail migration with reconciliation instructions. Case-variant legacy IDs also fail explicitly:
+rename them and their dependent references to a non-reserved custom slug before upgrading, rather
+than silently merging identities. Compatible tenant-owned providers promote automatically only when
+all existing accounts and routing settings have explicit tenant scopes. A private parent with inherited
+NULL account/routing scopes fails before any update: reconcile those rows to the legacy parent tenant
+while preserving IDs and explicit tenant overrides, or retain the custom provider under a non-reserved
+slug. Already-global parent/child rows remain intentionally global. Fresh installs obtain the provider
+from the idempotent upsert, which never deletes provider rows or cascades child records. Migration
+execution tests require `LIANROUTER_TEST_DATABASE_URL` pointing to an isolated database.
+
+The dashboard places this bundled ID in Free Available API Key Providers, including before the
+tenant configures an account. Quota balance, stats and check-in routes filter vendor reads/actions
+by the requesting tenant's `provider_accounts.account_email`; editable labels and unbound host
+sessions are not ownership evidence. Automatic claims read tenant-specific opt-ins and target only
+linked emails of opted-in tenants. Vendor session/snapshot files remain host-wide, email-keyed
+storage; tenant isolation is enforced at the DB ownership and read/action boundaries, not by separate
+physical session files.
+
 ## Registration: metadata × capabilities × lazy import
 
 Three layers combine in `default-registry.ts: BUNDLED_PROVIDER_MODULES`, then `createDefaultProviderRegistry()`

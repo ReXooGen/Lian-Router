@@ -6,7 +6,8 @@ import { MemoryRouter } from "react-router-dom";
 
 import { DashboardShell, navigationGroups } from "./components/Shell";
 import { DataTable } from "./components/ui/layout";
-import type { SessionUser } from "./lib/contracts";
+import type { ProviderResponse, SessionUser } from "./lib/contracts";
+import { queryKeys } from "./lib/query-keys";
 
 import Login from "./routes/Login";
 import Setup from "./routes/Setup";
@@ -88,6 +89,53 @@ describe("dashboard route modules", () => {
       expect({ path, type: typeof RouteComponent }).toEqual({ path, type: "function" });
       expect(RouteComponent.name.length).toBeGreaterThan(0);
     }
+  });
+});
+
+describe("dashboard provider sections", () => {
+  test("lists an unconfigured bundled Xingchi in the free API-key section, separate from custom endpoints", () => {
+    const providers: ProviderResponse[] = [
+      {
+        providerId: "xingchi",
+        label: "Xingchi",
+        enabled: true,
+        isBuiltIn: true,
+        configured: false,
+        requiresAccount: true,
+        supportsModelDiscovery: true,
+      },
+      {
+        providerId: "workspace-endpoint",
+        label: "Workspace endpoint",
+        enabled: true,
+        isBuiltIn: false,
+        requiresAccount: true,
+        supportsModelDiscovery: true,
+      },
+    ];
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(queryKeys.providers.all, providers);
+    for (const provider of providers) {
+      client.setQueryData(queryKeys.providers.accounts(provider.providerId), []);
+      client.setQueryData(queryKeys.providers.models(provider.providerId), []);
+    }
+    const markup = renderToStaticMarkup(
+      createElement(
+        QueryClientProvider,
+        { client },
+        createElement(MemoryRouter, { initialEntries: ["/providers"] }, createElement(Providers)),
+      ),
+    );
+    const sections = markup.match(/<section\b[\s\S]*?<\/section>/g) ?? [];
+    const freeSection = sections.find((section) => section.includes("Free Available API Key Providers"));
+    const customSection = sections.find((section) => section.includes("Custom Providers"));
+
+    expect(freeSection).toContain('href="/providers/xingchi"');
+    expect(freeSection).toContain('aria-label="Xingchi provider"');
+    expect(freeSection).toContain("No connections");
+    expect(freeSection).not.toContain('href="/providers/workspace-endpoint"');
+    expect(customSection).toContain('href="/providers/workspace-endpoint"');
+    expect(customSection).not.toContain('href="/providers/xingchi"');
   });
 });
 

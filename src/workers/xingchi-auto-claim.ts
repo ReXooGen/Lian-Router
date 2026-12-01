@@ -1,9 +1,9 @@
 /**
  * Automatic xingchi daily check-in.
  *
- * The vendor grants a free credit package once per vendor day. When the
- * operator opts in, this task claims it for every stored account without
- * anyone opening the dashboard.
+ * The vendor grants a free credit package once per vendor day. When a tenant
+ * opts in, this task claims it only for that tenant's DB-linked vendor emails.
+ * Unbound host sessions and other tenants' accounts are never automatic targets.
  *
  * Scheduling is snapshot-driven, not clock-blind: the balance snapshot already
  * carries each account's `nextClaimAt`, so a tick with nothing due is a file
@@ -17,14 +17,14 @@
  * +08:00, and keying the retry marker on UTC would hold an account for eight
  * hours after its grant went live again.
  */
-import { sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import type { LianRouterDatabase } from "../persistence/postgres";
-import { consoleSettings } from "../persistence/schema";
+import { consoleSettings, providerAccounts } from "../persistence/schema";
 import { bumpSettingsRevision } from "../persistence/tenant-preferences";
 import { log } from "../observability/logger";
 import {
   claimCheckin,
-  refreshAllAccounts,
+  refreshAccount,
 } from "../providers/integrations/xingchi/xingchi-session";
 import {
   readXingchiBalanceSnapshot,
@@ -45,10 +45,9 @@ const TICK_INTERVAL_MS = 5 * 60 * 1000;
 /** Long enough that boot's own migrations and seeding settle first. */
 const STARTUP_DELAY_MS = 20 * 1000;
 
-let lastRunAt: string | null = null;
-let nextRunAt: string | null = null;
+const lastRunByTenant = new Map<string, string>();
 let inFlight: Promise<void> | null = null;
-/** email (or `*` for "no snapshot rows") → vendor day already attempted. */
+/** Normalized verified email → vendor day already attempted. */
 const attemptedOnDay = new Map<string, string>();
 
 function vendorDayKey(timestampMs: number): string {
@@ -62,17 +61,12 @@ function nextVendorMidnight(timestampMs: number): string {
   return new Date(next - VENDOR_DAY_OFFSET_MS).toISOString();
 }
 
-/**
- * Reads the flag across the settings rows.
- *
- * The scheduler is process-wide while the preference is tenant-scoped; with
- * one console row per tenant, "any tenant opted in" is the only answer that
- * cannot silently leave an operator's toggle doing nothing.
- */
-export async function readXingchiAutoClaim(db: LianRouterDatabase): Promise<boolean> {
+/** Reads only the caller tenant's opt-in; another tenant cannot enable it. */
+export async function readXingchiAutoClaim(db: LianRouterDatabase, tenantId: string): Promise<boolean> {
   const rows = await db
     .select({ preferences: consoleSettings.preferences })
-    .from(consoleSettings);
+    .from(consoleSettings)
+    .where(eq(consoleSettings.tenantId, tenantId));
   return rows.some((row) => row.preferences?.xingchiAutoClaim === true);
 }
 
@@ -126,72 +120,68 @@ function isDue(
   if (Number.isFinite(at)) return at <= nowMs;
   // No schedule to trust: fall back to one attempt per vendor day so a broken
   // account cannot consume a refresh on every tick.
-  return attemptedOnDay.get(account.email) !== day;
+  return attemptedOnDay.get(account.email.trim().toLowerCase()) !== day;
 }
 
-/** Refreshes every session once, then claims each due account. Errors stay per-account. */
+/** Refreshes and claims due DB-linked accounts of opted-in tenants only. */
 async function attemptAutoClaim(db: LianRouterDatabase): Promise<void> {
-  if (!(await readXingchiAutoClaim(db))) return;
+  const settings = await db
+    .select({ tenantId: consoleSettings.tenantId, preferences: consoleSettings.preferences })
+    .from(consoleSettings);
+  const enabledTenants = settings
+    .filter((row) => row.preferences?.xingchiAutoClaim === true)
+    .map((row) => row.tenantId);
+  if (enabledTenants.length === 0) return;
+  const linked = await db
+    .select({ tenantId: providerAccounts.tenantId, email: providerAccounts.accountEmail })
+    .from(providerAccounts)
+    .where(and(
+      eq(providerAccounts.providerId, "xingchi"),
+      inArray(providerAccounts.tenantId, enabledTenants),
+    ));
+  const ownersByEmail = new Map<string, Set<string>>();
+  for (const account of linked) {
+    const email = account.email?.trim().toLowerCase() ?? "";
+    if (email.length === 0 || account.tenantId === null) continue;
+    let owners = ownersByEmail.get(email);
+    if (owners === undefined) {
+      owners = new Set();
+      ownersByEmail.set(email, owners);
+    }
+    owners.add(account.tenantId);
+  }
+  if (ownersByEmail.size === 0) return;
   const nowMs = Date.now();
   const day = vendorDayKey(nowMs);
   const snapshot = await readXingchiBalanceSnapshot();
-  const accounts = snapshot?.accounts ?? [];
-
-  if (accounts.length === 0) {
-    if (attemptedOnDay.get("*") === day) return;
-  } else {
-    const due = accounts.filter((account) => isDue(account, nowMs, day));
-    if (due.length === 0) {
-      nextRunAt = nextScheduledClaim(accounts, nowMs);
-      return;
-    }
-  }
-
-  log.info(
-    `[xingchi-auto-claim] sweep start: ${
-      accounts.length === 0 ? "snapshot unavailable" : `${accounts.filter((a) => isDue(a, nowMs, day)).length} account(s) due`
-    }`,
+  const snapshots = new Map((snapshot?.accounts ?? []).map((account) => [account.email.trim().toLowerCase(), account]));
+  const targets = [...ownersByEmail.keys()].filter((email) =>
+    isDue(snapshots.get(email) ?? { email, checkin: null, error: null }, nowMs, day),
   );
-  const outcomes = await refreshAllAccounts();
-  const accessByEmail = new Map(
-    outcomes
-      .filter((outcome) => outcome.access !== null)
-      .map((outcome) => [outcome.email, outcome.access as string]),
-  );
-  // An empty snapshot means the target list is "whatever the account file
-  // resolved"; otherwise only accounts the snapshot said were due are claimed.
-  const targets =
-    accounts.length === 0
-      ? outcomes.map((outcome) => outcome.email)
-      : accounts.filter((account) => isDue(account, nowMs, day)).map((account) => account.email);
-
+  if (targets.length === 0) return;
+  log.info(`[xingchi-auto-claim] sweep start: ${targets.length} account(s) due`);
   for (const email of targets) {
-    const access = accessByEmail.get(email);
-    if (access === undefined) {
-      const reason = outcomes.find((outcome) => outcome.email === email)?.error ?? "no access token";
-      log.error(`[xingchi-auto-claim] ${email} refresh failed: ${reason}`);
-      attemptedOnDay.set(email, day);
-      continue;
-    }
     try {
-      const result = await claimCheckin(email, access);
-      const amount = result.amount === null ? "" : ` (${result.amount})`;
-      if (result.state === "claimed" || result.state === "already") {
-        log.info(`[xingchi-auto-claim] ${email} ${result.state}${amount}`);
+      const outcome = await refreshAccount(email);
+      if (outcome === null || outcome.access === null) {
+        log.error(`[xingchi-auto-claim] ${email} refresh failed: ${outcome?.error ?? "no access token"}`);
       } else {
-        log.error(`[xingchi-auto-claim] ${email} ${result.state}: ${result.message}`);
+        const result = await claimCheckin(email, outcome.access);
+        const amount = result.amount === null ? "" : ` (${result.amount})`;
+        if (result.state === "claimed" || result.state === "already") {
+          log.info(`[xingchi-auto-claim] ${email} ${result.state}${amount}`);
+        } else {
+          log.error(`[xingchi-auto-claim] ${email} ${result.state}: ${result.message}`);
+        }
       }
     } catch (error) {
       log.error(`[xingchi-auto-claim] ${email} claim threw`, error as Error);
     }
     attemptedOnDay.set(email, day);
+    for (const tenantId of ownersByEmail.get(email) ?? []) {
+      lastRunByTenant.set(tenantId, new Date().toISOString());
+    }
   }
-  if (accounts.length === 0) attemptedOnDay.set("*", day);
-
-  lastRunAt = new Date().toISOString();
-  // The snapshot is updated by the collector, not here, so the honest next
-  // expectation after a pass that found something due is the vendor midnight.
-  nextRunAt = nextVendorMidnight(nowMs);
 }
 
 /**
@@ -216,16 +206,24 @@ export function runXingchiAutoClaim(db: LianRouterDatabase): Promise<void> {
 /** Current state for the console endpoint. */
 export async function describeXingchiAutoClaim(
   db: LianRouterDatabase,
+  tenantId: string,
 ): Promise<XingchiAutoClaimState> {
-  const enabled = await readXingchiAutoClaim(db);
+  const enabled = await readXingchiAutoClaim(db, tenantId);
   if (!enabled) return { enabled, lastRunAt: null, nextRunAt: null };
-  let next = nextRunAt;
-  if (next === null) {
-    const snapshot = await readXingchiBalanceSnapshot();
-    const accounts = snapshot?.accounts ?? [];
-    next = nextScheduledClaim(accounts, Date.now()) ?? nextVendorMidnight(Date.now());
-  }
-  return { enabled, lastRunAt, nextRunAt: next };
+  const linked = await db
+    .select({ email: providerAccounts.accountEmail })
+    .from(providerAccounts)
+    .where(and(eq(providerAccounts.providerId, "xingchi"), eq(providerAccounts.tenantId, tenantId)));
+  const emails = new Set(linked.map((account) => account.email?.trim().toLowerCase() ?? "").filter((email) => email.length > 0));
+  if (emails.size === 0) return { enabled, lastRunAt: null, nextRunAt: null };
+  const snapshot = await readXingchiBalanceSnapshot();
+  const accounts = (snapshot?.accounts ?? []).filter((account) => emails.has(account.email.trim().toLowerCase()));
+  const nowMs = Date.now();
+  return {
+    enabled,
+    lastRunAt: lastRunByTenant.get(tenantId) ?? null,
+    nextRunAt: nextScheduledClaim(accounts, nowMs) ?? nextVendorMidnight(nowMs),
+  };
 }
 
 /**

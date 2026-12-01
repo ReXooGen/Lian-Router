@@ -91,6 +91,7 @@ const RAW_BUNDLED_PROVIDER_METADATA = [
   { id: "nvidia", displayName: "NVIDIA NIM", baseUrl: "https://integrate.api.nvidia.com/v1" },
   { id: "gmi", displayName: "GMI Cloud", baseUrl: "https://api.gmi-serving.com/v1" },
   { id: "autoclaw", displayName: "AutoClaw", baseUrl: "https://autoglm-api.autoglm.ai" },
+  { id: "xingchi", displayName: "Xingchi", baseUrl: "https://api.xingchiapi.com/v1", wireFamilyDefault: "responses", requiresAccount: true },
   { id: "zai", displayName: "Z.AI", baseUrl: "https://api.z.ai/api/paas/v4" },
   {
     id: "zcode",

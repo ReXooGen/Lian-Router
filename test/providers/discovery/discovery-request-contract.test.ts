@@ -100,6 +100,7 @@ const EXPECTED: Readonly<Record<string, ExpectedDiscovery>> = {
   fireworks: { url: "https://api.fireworks.ai/inference/v1/models", authHeader: "authorization" },
   nvidia: { url: "https://integrate.api.nvidia.com/v1/models", authHeader: "authorization" },
   gmi: { url: "https://api.gmi-serving.com/v1/models", authHeader: "authorization" },
+  xingchi: { url: "https://api.xingchiapi.com/v1/models", authHeader: "authorization" },
   // AutoClaw's roster is POST-free: the app-signature headers ride along and
   // the credential goes out as a standard bearer (the completion wire is the
   // one that wants the `x-` variant).

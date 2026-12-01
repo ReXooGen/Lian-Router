@@ -102,6 +102,7 @@ export function mergeXingchiAccounts(
   snapshotAccounts: readonly XingchiBalanceSnapshotAccount[],
   stored: readonly XingchiStoredAccount[],
   sessionEmails: readonly string[] = [],
+  options: { readonly matchLabels?: boolean } = {},
 ): XingchiBalanceMerge {
   const sessions = new Map<string, SessionView>();
   for (const email of sessionEmails) {
@@ -123,7 +124,9 @@ export function mergeXingchiAccounts(
     const emailKey = keyOf(row.email);
     const labelKey = keyOf(row.label);
     const byAddress = emailKey.length > 0 ? sessions.get(emailKey) : undefined;
-    const byLabel = byAddress === undefined && labelKey.length > 0 ? sessions.get(labelKey) : undefined;
+    const byLabel = options.matchLabels !== false && byAddress === undefined && labelKey.length > 0
+      ? sessions.get(labelKey)
+      : undefined;
     const session = byAddress ?? byLabel;
     if (session !== undefined) claimed.add(keyOf(session.email));
     const snap = session?.snap;

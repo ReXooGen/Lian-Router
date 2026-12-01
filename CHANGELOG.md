@@ -13,6 +13,35 @@ carries `retryAfterMs`/`retryAt` (plus a `retry-after` header) so a harness back
 remaining window. Cooldown exclusion is also re-evaluated against the wall clock at plan time, so a
 cached snapshot cannot outlive the deadline it recorded.
 
+## 2.4.22
+
+### Xingchi is a bundled provider on every installation
+
+Xingchi now has canonical bundled identity, Responses defaults and a lazy bearer-authenticated
+OpenAI-compatible adapter at `https://api.xingchiapi.com/v1`. Model discovery still reads each
+account's own `/models` roster; no static catalog or credential-less route is introduced. Existing
+CLI identity headers, turn-cap folding, per-account prompts and model-family handling remain intact.
+
+The numbered upgrade migration promotes a compatible custom `xingchi` row in place without
+recreating its accounts, discovered models or routing settings. Tenant-scoped accounts and their
+credentials, health, model catalogs and system prompts stay untouched, while safe icon metadata is
+retained. Alternate endpoints, custom dispatch configuration and case-variant legacy IDs fail with
+explicit reconciliation instructions instead of becoming global configuration. A tenant-owned parent
+with NULL-tenant accounts or routing settings also fails before updates, because those rows previously
+inherited private scope: explicitly reconcile their tenant ownership before retrying, preserving IDs
+and existing explicit overrides. Already-global rows stay global. Compatible explicitly tenant-scoped
+cases promote automatically; fresh databases get the provider through the non-deleting bundled seed.
+
+The dashboard lists Xingchi as a built-in Free Available API Key Provider even before an account
+is configured, separate from custom endpoints. Balance, stats, check-in and auto-claim reads/actions
+are filtered to the requesting tenant's verified linked account emails; editable labels and unbound
+host sessions do not confer ownership. Auto-claim opt-in and status are tenant-scoped. Vendor session
+files remain shared on the host; this release adds tenant filters, not separate physical session stores.
+
+Release base: `204a60b`, which already includes empty-upstream-completion rejection, per-account
+probe catalog gating, and model-scoped 403 classification after `v2.4.21`. These inherited commits
+are included in the release artifact; this release's new changes are the Xingchi promotion above.
+
 ## 2.4.20
 
 ### Headless hosts can run the vendor login too

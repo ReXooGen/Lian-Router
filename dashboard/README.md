@@ -67,11 +67,13 @@ authority; update the mirror in the same change and keep `dashboard/src/*-parity
   bundled provider registry. Keep the exact bundled count and ids synchronized;
   BYOK providers are runtime data, not bundled registry entries.
 - `src/components/ProviderIcon.tsx`'s `iconAssets` map and `Providers.tsx`'s
-  `FREE_LIMITED_IDS` / `FREE_AVAILABLE_IDS` / `FOUNDING_IDS` sets are the same
+  `FREE_LIMITED_IDS` / `FREE_AVAILABLE_IDS` sets are the same
   kind of hand-copied provider-id list, guarded by
   `src/provider-lists-parity.test.ts`. The icon map may carry extra keys for
   ids a user can type into a compatible-provider form; every bundled id must
   have one.
+  Xingchi is a bundled free-available API-key provider; tenant-created compatible
+  endpoints remain in the separate Custom Providers section.
 - `src/lib/contracts.ts` derives the session mirror from the backend
   `SessionStatusResponse` (a discriminated union on `status`) and pins it in
   `src/session-parity.test.ts`, so the wire arm and the dashboard view cannot

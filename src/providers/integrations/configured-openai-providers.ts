@@ -1,5 +1,6 @@
 import type { ApiKeyProviderSpec } from "./configured-provider";
 import { defineModel, type ModelDefinition } from "../model-definition";
+import { resolveCustomCliHeaders } from "../operations/custom-cli-headers";
 
 /**
  * Wire paths for a base that already carries its version segment.
@@ -19,10 +20,9 @@ const VERSIONED_ROOT_ENDPOINTS = {
 /**
  * Builtin providers whose entire adapter contract is "bearer auth against the
  * provider's `BUNDLED_PROVIDER_METADATA` base URL, OpenAI-compatible chat +
- * responses, `/v1`-prefixed paths". They carry no OAuth and no
- * provider-specific payload hook, so they share one spec shape rather than one
- * module each; their static catalogs live here too, beside the spec that serves
- * them.
+ * responses, `/v1`-prefixed paths". They carry no OAuth; their static catalogs
+ * live here too, beside the spec that serves them. Xingchi retains the shared
+ * custom-provider CLI identity headers used before its promotion.
  *
  * `base_url` is resolved per provider by `providerBaseUrl(provider_id)`.
  *
@@ -41,6 +41,7 @@ export const GENERIC_API_KEY_PROVIDER_IDS = [
   "nvidia",
   "gmi",
   "ollamacloud",
+  "xingchi",
 ] as const;
 
 type GenericApiKeyProviderId = (typeof GENERIC_API_KEY_PROVIDER_IDS)[number];
@@ -77,6 +78,11 @@ export const GENERIC_API_KEY_SPECS = {
   nvidia: genericApiKeySpec("nvidia"),
   gmi: genericApiKeySpec("gmi"),
   ollamacloud: genericApiKeySpec("ollamacloud"),
+  xingchi: {
+    ...genericApiKeySpec("xingchi"),
+    buildExtraHeaders: (_context, _request, candidate) =>
+      resolveCustomCliHeaders(candidate?.wire_family ?? "responses"),
+  },
 } satisfies Readonly<Record<GenericApiKeyProviderId, ApiKeyProviderSpec>>;
 
 /**
