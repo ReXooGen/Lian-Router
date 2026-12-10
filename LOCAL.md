@@ -32,6 +32,26 @@ using that port, run this one on `12810` instead — `--port 12810` on the
 launcher, or the matching `PORT` value in `.env` — so both can coexist on one
 machine without a bind conflict.
 
+### Overview controls
+
+Compression is available on Local and VPS: **Prune tool output (RTK)** and
+**PonyTail (system directive)** are separate, persisted per-tenant settings with
+Lite, Full, and Ultra strengths. Both start off. RTK reduces successful text
+tool results; PonyTail appends a minimal-change directive. Enabling either can
+reduce answer quality; turn it off when needed.
+
+**Remote Support** is Local-only and replaces the old Gateway Endpoint Tunnel
+switch. The Local launcher and `bun run dev:local` enable Local mode; a manually
+started native gateway must set `LIANROUTER_DEPLOYMENT_MODE=local`. Omitted or
+`vps` disables the remote-support API and card. Only a platform-admin console
+session may manage host-wide publishers.
+
+Install cloudflared or Tailscale yourself; the gateway does not install them.
+Cloudflared creates a temporary public URL that ends when the gateway stops.
+Tailscale must already be logged in and uses private tailnet serving; only the
+gateway-owned serve handler is stopped. Configure `TRUSTED_PROXY_CIDRS` for the
+forwarding peer before relying on remote-client IP accounting.
+
 ## Deploying
 
 This checkout is self-contained and has no deploy pipeline. Putting it anywhere

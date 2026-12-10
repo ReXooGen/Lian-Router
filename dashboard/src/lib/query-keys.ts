@@ -115,8 +115,11 @@ export const queryKeys = {
 
     runtime: ["console", "settings", "runtime"] as const,
   },
-  tunnel: {
-    status: ["console", "tunnel"] as const,
+  capabilities: {
+    current: ["console", "capabilities"] as const,
+  },
+  remoteSupport: {
+    status: ["console", "remote-support"] as const,
   },
   update: {
     status: ["console", "update", "status"] as const,

@@ -17,10 +17,13 @@ import { Switch } from "../components/ui/switch";
 import { Inline } from "../components/ui/inline";
 import { Stack } from "../components/ui/stack";
 import { ApiKeysPanel } from "../components/ApiKeysPanel";
+import { CompressionPanel } from "../components/CompressionPanel";
+import { RemoteSupportPanel } from "../components/RemoteSupportPanel";
 import { useTrackedTimeout } from "../lib/use-timeout";
 import { useNetworkPools } from "../lib/hooks/network";
 import { useSystemHealth, useUsage } from "../lib/hooks/system";
-import { useStartTunnel, useStopTunnel, useTunnelStatus } from "../lib/hooks/tunnel";
+import { useRemoteSupportAvailable } from "../lib/hooks/capabilities";
+import { useRemoteSupportStatus } from "../lib/hooks/remote-support";
 import { useUsageLive } from "../lib/hooks/live";
 import { formatBytes, formatDuration, formatUptime } from "../lib/format";
 
@@ -486,42 +489,23 @@ function SystemOverviewPanel({
 
 function ApiEndpointCard() {
   const [copied, setCopied] = useState(false);
-  const [hostCopied, setHostCopied] = useState(false);
+  const [copyError, setCopyError] = useState<string | null>(null);
   const schedule = useTrackedTimeout();
-  // Separate scheduler: sharing one let a host copy clear the endpoint button's
-  // "Copied" label, or the reverse, when both were pressed within the timeout.
-  const scheduleHost = useTrackedTimeout();
-  const tunnelQuery = useTunnelStatus();
-  const startTunnel = useStartTunnel();
-  const stopTunnel = useStopTunnel();
+  const remoteAvailable = useRemoteSupportAvailable();
+  const remoteQuery = useRemoteSupportStatus();
+  const remote = remoteAvailable && remoteQuery.isSuccess ? remoteQuery.data : undefined;
+  const remoteUrl = remote?.active ? remote.url : null;
+  const endpoint = `${remoteUrl ?? window.location.origin}/v1`;
 
-  const tunnel = tunnelQuery.data;
-  const tunnelUrl = tunnel?.running === true ? tunnel.publicUrl : null;
-  // The advertised base URL follows the tunnel: a recipient handed the
-  // loopback address cannot reach anything but their own machine.
-  const endpoint = tunnelUrl !== null ? `${tunnelUrl}/v1` : `${window.location.origin}/v1`;
-  const tunnelPending = startTunnel.isPending || stopTunnel.isPending;
-  // A failed attempt is also recorded server-side, so the reason survives a
-  // reload instead of only living in this tab's mutation state.
-  const tunnelError =
-    startTunnel.error?.message ?? stopTunnel.error?.message ?? tunnel?.error ?? null;
-
-  const copy = () => {
-    void navigator.clipboard.writeText(endpoint);
-    setCopied(true);
-    schedule(() => setCopied(false), 2000);
-  };
-
-  const copyHost = () => {
-    if (tunnelUrl === null) return;
-    void navigator.clipboard.writeText(tunnelUrl);
-    setHostCopied(true);
-    scheduleHost(() => setHostCopied(false), 2000);
-  };
-
-  const toggleTunnel = (next: boolean) => {
-    if (next) startTunnel.mutate();
-    else stopTunnel.mutate();
+  const copy = async () => {
+    setCopyError(null);
+    try {
+      await navigator.clipboard.writeText(endpoint);
+      setCopied(true);
+      schedule(() => setCopied(false), 2000);
+    } catch {
+      setCopyError("Could not copy the endpoint. Select and copy it manually.");
+    }
   };
 
   return (
@@ -531,114 +515,24 @@ function ApiEndpointCard() {
         subtitle="Universal OpenAI & Anthropic Wire API Endpoint"
         icon={<Globe size={16} />}
         action={
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={copy}
-            icon={copied ? <Check size={13} /> : <Copy size={13} />}
-          >
+          <Button variant="secondary" size="sm" onClick={() => void copy()} icon={copied ? <Check size={13} /> : <Copy size={13} />}>
             {copied ? "Copied" : "Copy"}
           </Button>
         }
       />
       <CardBody>
         <Stack gap="10px">
-          <div
-            style={{
-              padding: "10px 14px",
-              borderRadius: "10px",
-              border: "1px solid var(--inner-border)",
-              background: "var(--code-surface)",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              fontFamily: "var(--font-mono)",
-              fontSize: "13px",
-              fontWeight: 600,
-              color: "var(--text-primary)",
-            }}
-          >
-            <code>{endpoint}</code>
+          <div style={{ padding: "10px 14px", borderRadius: "10px", border: "1px solid var(--inner-border)", background: "var(--code-surface)", display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "8px", fontFamily: "var(--font-mono)", fontSize: "13px", fontWeight: 600, color: "var(--text-primary)" }}>
+            <code style={{ overflowWrap: "anywhere", minWidth: 0 }}>{endpoint}</code>
             <span style={{ fontSize: "11px", color: "var(--text-tertiary)", fontWeight: 400 }}>
-              PORT 12800
+              {remoteUrl ? "REMOTE" : "SAME ORIGIN"}
             </span>
           </div>
           <p style={{ fontSize: "12px", color: "var(--text-secondary)", lineHeight: 1.5 }}>
-            Point any SDK, CLI, or agent (e.g. Claude Code, Windsurf, OpenCode) to this same-origin
-            base URL.
+            Point any SDK, CLI, or agent (e.g. Claude Code, Windsurf, OpenCode) to this {remoteUrl ? "active remote" : "same-origin"} base URL.
+            {remoteUrl ? " Manage the connection in Remote Support below." : ""}
           </p>
-
-          <div
-            style={{
-              paddingTop: "10px",
-              borderTop: "1px solid var(--inner-border)",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: "12px",
-            }}
-          >
-            <Inline gap="10px">
-              <Switch
-                checked={tunnel?.running === true}
-                onChange={toggleTunnel}
-                disabled={tunnelPending}
-                label="Tunnel"
-              />
-              <Inline gap="6px">
-                <span
-                  aria-hidden="true"
-                  style={{
-                    width: "7px",
-                    height: "7px",
-                    borderRadius: "50%",
-                    background:
-                      tunnelPending
-                        ? "var(--orange)"
-                        : tunnelUrl !== null
-                          ? "var(--green)"
-                          : "var(--text-tertiary)",
-                  }}
-                />
-                <span style={{ fontSize: "11px", fontWeight: 600, color: "var(--text-secondary)" }}>
-                  {tunnelPending ? "Starting…" : tunnelUrl !== null ? "Live" : "Off"}
-                </span>
-              </Inline>
-            </Inline>
-            {tunnelUrl !== null ? (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={copyHost}
-                icon={hostCopied ? <Check size={12} /> : <Copy size={12} />}
-              >
-                {hostCopied ? "Copied" : "Copy host"}
-              </Button>
-            ) : null}
-          </div>
-
-          {tunnelUrl !== null ? (
-            <code
-              style={{
-                fontFamily: "var(--font-mono)",
-                fontSize: "12px",
-                color: "var(--text-secondary)",
-                overflowWrap: "anywhere",
-              }}
-            >
-              {tunnelUrl}
-            </code>
-          ) : (
-            <p style={{ fontSize: "11px", color: "var(--text-tertiary)" }}>
-              Local only — reachable on this machine.
-            </p>
-          )}
-
-          {tunnelError !== null ? (
-            <p role="alert" style={{ fontSize: "12px", color: "var(--red)", lineHeight: 1.5 }}>
-              {tunnelError}
-            </p>
-          ) : null}
+          {copyError ? <p role="alert" style={{ fontSize: "12px", color: "var(--red)" }}>{copyError}</p> : null}
         </Stack>
       </CardBody>
     </Card>
@@ -666,7 +560,9 @@ export default function Overview(): ReactNode {
   return (
     <Stack gap="16px">
       <ApiEndpointCard />
+      <RemoteSupportPanel />
       <SystemOverviewPanel onRefresh={refresh} refreshing={isFetching} />
+      <CompressionPanel />
       <ApiKeysPanel />
     </Stack>
   );

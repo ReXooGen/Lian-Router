@@ -2,8 +2,8 @@
  * Tenant-preference request shaping applied after route preparation.
  *
  * Preferences are per-tenant runtime settings (`console_settings.preferences`)
- * that reshape a canonical request before dispatch: thinking normalization and
- * the Responses reasoning-summary override. Shaping failure is deliberately
+ * that reshape a canonical request before dispatch: thinking normalization,
+ * reasoning summary, tool-output pruning and PonyTail. Shaping failure is deliberately
  * non-fatal — a settings read outage must not fail an otherwise dispatchable
  * request.
  */
@@ -11,11 +11,12 @@ import type { LianRouterDatabase } from "../../persistence/postgres";
 import type { CanonicalRequest } from "../canonical-model";
 import type { PreparedProxyRequest } from "../request/preparer";
 import { normalizeThinkingConfig } from "../translation/thinking";
+import { compressRequest } from "../request/rtk/compress-request";
 import { preferencesReaderFor } from "./attempt-finalize";
 
 /**
  * Applies request shaping owned by tenant preferences and deployment config:
- * thinking normalization and the Responses reasoning summary override.
+ * thinking normalization, reasoning summary and opt-in canonical compression.
  * Failure is non-fatal.
  */
 export async function applyTenantPreferences(
@@ -31,6 +32,9 @@ export async function applyTenantPreferences(
       if (next !== canonicalRequest) canonicalRequest = next;
     }
     if (prefs) {
+      if (prefs.rtkPruneEnabled === true || prefs.ponyTailEnabled === true) {
+        canonicalRequest = compressRequest(canonicalRequest, prefs);
+      }
       // When the routed model is Responses (codex/openai/muse-spark) and the
       // client hit a Chat surface, force the configured summary mode so the
       // Responses wire actually emits a reasoning summary. Default is

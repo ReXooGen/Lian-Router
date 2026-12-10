@@ -7,12 +7,17 @@ import { Elysia, t } from "elysia";
 import type { AccessDecision } from "../../security/access-control";
 import type { RedisMode } from "../../persistence/readiness";
 import type { ConsoleSettingsPreferences } from "../../persistence/schema";
+import { RTK_LEVELS, type RtkLevel } from "../../transport/request/rtk/rtk-constants";
 
 export interface RuntimeSettingsResponse {
   readonly redisModeActual: RedisMode;
 
   readonly tenantConcurrencyLimit: number | null;
   readonly thinkingNormalizationEnabled: boolean;
+  readonly rtkPruneEnabled: boolean;
+  readonly rtkPruneLevel: RtkLevel;
+  readonly ponyTailEnabled: boolean;
+  readonly ponyTailLevel: RtkLevel;
   readonly responsesReasoningSummary: ResponsesReasoningSummary;
   readonly telemetryPayloads: TelemetryPayloadMode;
   readonly privacyMode: PrivacyMode;
@@ -88,6 +93,17 @@ export function createRuntimeSettingsOperations(deps: RuntimeSettingsConfig) {
         if (patch.privacyMode !== undefined && !PRIVACY_MODES.includes(patch.privacyMode)) {
           throw new ConsoleDomainError("invalid_request", 400, "Invalid privacyMode");
         }
+        for (const field of ["rtkPruneLevel", "ponyTailLevel"] as const) {
+          const level = patch[field];
+          if (level !== undefined && !RTK_LEVELS.includes(level)) {
+            throw new ConsoleDomainError("invalid_request", 400, `Invalid ${field}`);
+          }
+        }
+        for (const field of ["rtkPruneEnabled", "ponyTailEnabled"] as const) {
+          if (patch[field] !== undefined && typeof patch[field] !== "boolean") {
+            throw new ConsoleDomainError("invalid_request", 400, `Invalid ${field}`);
+          }
+        }
         const updated = await deps.store.update(a.tenantId, patch);
         await deps.auditSink?.record({
           access: a,
@@ -113,6 +129,10 @@ const runtimeUpdateBody = t.Object({
   privacyMode: t.Optional(literalUnion(PRIVACY_MODES)),
   tenantConcurrencyLimit: t.Optional(t.Union([t.Null(), t.Number()])),
   thinkingNormalizationEnabled: t.Optional(t.Boolean()),
+  rtkPruneEnabled: t.Optional(t.Boolean()),
+  rtkPruneLevel: t.Optional(literalUnion(RTK_LEVELS)),
+  ponyTailEnabled: t.Optional(t.Boolean()),
+  ponyTailLevel: t.Optional(literalUnion(RTK_LEVELS)),
 });
 
 export function createRuntimeSettingsRoutes(config: RuntimeSettingsConfig): Elysia {

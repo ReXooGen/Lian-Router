@@ -110,6 +110,14 @@ afterEach(async () => {
 });
 
 describe("GatewaySupervisor", () => {
+  test("launcher-owned gateway explicitly receives Local deployment mode", async () => {
+    const root = await makeRoot();
+    const envFile = join(root, "deployment-mode.txt");
+    const supervisor = makeSupervisor(root,
+      `await Bun.write(${JSON.stringify(envFile)}, process.env.LIANROUTER_DEPLOYMENT_MODE ?? "unset"); setInterval(() => {}, 1000)`);
+    await supervisor.start();
+    expect(await pollUntil(() => readFileOrUndefined(envFile), 2_000)).toBe("local");
+  }, 20_000);
   test(
     "start reports running and records the pid file",
     async () => {

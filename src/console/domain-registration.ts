@@ -27,8 +27,10 @@ import { DrizzleModelRoutingStore } from "./routing/model/store";
 import { DrizzleNetworkPoolStore } from "./routing/pools/store";
 import { createRuntimeSettingsRoutes } from "./settings/contracts";
 import { createUpdateRoutes } from "./update/routes";
-import { createTunnelRoutes } from "./tunnel/contracts";
-import { getTunnelService } from "./tunnel/service";
+import { createRemoteSupportRoutes } from "./remote-support/routes";
+import { getRemoteSupportService } from "./remote-support/service";
+import { isRemoteSupportEnabled, resolveDeploymentMode } from "../runtime/deployment-mode";
+import { errorResponse, requireTenantScope } from "./shared/errors";
 import { DrizzleRuntimeSettingsStore } from "./settings/store";
 import { createPromptInjectionRoutes } from "./prompt-injection/routes";
 import { createAppealRoutes } from "./automation/appeal/routes";
@@ -233,13 +235,22 @@ export function registerConsoleDomains(
   // domain per request: a cached value would outlive a launcher restart, and the
   // context object has no business carrying launcher state.
   console.use(createUpdateRoutes({ accessResolver: ctx.accessResolver, auditSink: ctx.auditRecorder }));
-  console.use(
-    createTunnelRoutes({
-      service: getTunnelService(),
-      accessResolver: ctx.accessResolver,
-      auditSink: ctx.auditRecorder,
-    }),
-  );
+  console.get("/capabilities", ({ request, set }: { request: Request; set: { status?: number | string } }) => {
+    try {
+      const access = requireTenantScope(ctx.accessResolver(request), "dashboard:read");
+      return {
+        deploymentMode: resolveDeploymentMode(),
+        remoteSupport: isRemoteSupportEnabled() && access.scopes.includes("platform:admin"),
+      };
+    } catch (error) {
+      return errorResponse(error, set, "Could not load deployment capabilities");
+    }
+  });
+  console.use(createRemoteSupportRoutes({
+    service: getRemoteSupportService(),
+    accessResolver: ctx.accessResolver,
+    auditSink: ctx.auditRecorder,
+  }));
   console.use(
     createPromptInjectionRoutes({
       store: new DrizzlePromptInjectionStore(ctx.db),

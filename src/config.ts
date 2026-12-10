@@ -192,7 +192,7 @@ export const CONFIG_SPEC = {
   LIANROUTER_KIMI_QUOTA_BASE_URL: { kind: "text", default: DEFAULT_KIMI_QUOTA_BASE_URL },
 
   /**
-   * `cloudflared` executable used by the console's Tunnel mode. A bare name is
+   * `cloudflared` executable used by Local Remote Support. A bare name is
    * resolved on PATH; an absolute path is used as-is, which is how a Windows
    * install outside PATH is pointed at without editing the machine PATH.
    */

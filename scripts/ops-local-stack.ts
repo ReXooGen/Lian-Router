@@ -105,6 +105,7 @@ const childEnv: NodeJS.ProcessEnv = {
   ...process.env,
   DATABASE_URL: databaseUrl,
   REDIS_MODE: "embedded",
+  LIANROUTER_DEPLOYMENT_MODE: "local",
 };
 
 const children = [

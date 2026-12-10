@@ -2,6 +2,7 @@ import { ConsoleDomainError } from "../../../src/console/shared/errors";
 import { describe, expect, test } from "bun:test";
 import {
   createRuntimeSettingsOperations,
+  createRuntimeSettingsRoutes,
   type RuntimeSettingsResponse,
   type RuntimeSettingsStore,
   type UpdateRuntimeSettingsRequest,
@@ -36,6 +37,10 @@ function makeStore(): RuntimeSettingsStore {
         tenantConcurrencyLimit: null,
         thinkingNormalizationEnabled: false,
         responsesReasoningSummary: "detailed",
+        rtkPruneEnabled: false,
+        rtkPruneLevel: "full",
+        ponyTailEnabled: false,
+        ponyTailLevel: "full",
         telemetryPayloads: "bounded",
         privacyMode: "masked",
         updatedAt: new Date(0).toISOString(),
@@ -81,6 +86,52 @@ describe("runtime settings operations", () => {
     expect(result.thinkingNormalizationEnabled).toBe(true);
     expect(result.responsesReasoningSummary).toBe("concise");
     expect(result.telemetryPayloads).toBe("none");
+  });
+
+  test("round-trips compression intent independently for each tenant", async () => {
+    const factory = createRuntimeSettingsOperations({ store: makeStore(), accessResolver: () => access });
+    const result = await factory.update(access, {
+      rtkPruneEnabled: true,
+      rtkPruneLevel: "ultra",
+      ponyTailEnabled: true,
+      ponyTailLevel: "lite",
+    });
+    expect(result).toMatchObject({ rtkPruneEnabled: true, rtkPruneLevel: "ultra", ponyTailEnabled: true, ponyTailLevel: "lite" });
+    expect(await factory.get({ ...access, tenantId: "other" })).toMatchObject({
+      rtkPruneEnabled: false, rtkPruneLevel: "full", ponyTailEnabled: false, ponyTailLevel: "full",
+    });
+  });
+
+  test("rejects invalid compression strengths and non-boolean toggles", async () => {
+    const factory = createRuntimeSettingsOperations({ store: makeStore(), accessResolver: () => access });
+    for (const field of ["rtkPruneLevel", "ponyTailLevel"]) {
+      for (const value of ["extreme", "", null, true]) {
+        await expect(factory.update(access, { [field]: value } as UpdateRuntimeSettingsRequest))
+          .rejects.toMatchObject({ code: "invalid_request" });
+      }
+    }
+    for (const field of ["rtkPruneEnabled", "ponyTailEnabled"]) {
+      await expect(factory.update(access, { [field]: "true" } as UpdateRuntimeSettingsRequest))
+        .rejects.toMatchObject({ code: "invalid_request" });
+    }
+  });
+
+  test("PATCH validates compression fields and returns their persisted values", async () => {
+    const store = makeStore();
+    const routes = createRuntimeSettingsRoutes({ store, accessResolver: () => access });
+    for (const field of ["rtkPruneLevel", "ponyTailLevel"]) {
+      const response = await routes.handle(new Request("http://console.test/settings/runtime", {
+        method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ [field]: "invalid" }),
+      }));
+      expect(response.status).toBe(422);
+    }
+    expect(await store.get("tenant-1")).toMatchObject({ rtkPruneLevel: "full", ponyTailLevel: "full" });
+    const response = await routes.handle(new Request("http://console.test/settings/runtime", {
+      method: "PATCH", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ rtkPruneEnabled: true, rtkPruneLevel: "ultra", ponyTailEnabled: true, ponyTailLevel: "lite" }),
+    }));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ rtkPruneEnabled: true, rtkPruneLevel: "ultra", ponyTailEnabled: true, ponyTailLevel: "lite" });
   });
 
   test("rejects invalid telemetry payload mode", async () => {

@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### Overview compression and Local remote support
+
+- Add per-tenant RTK tool-result pruning and PonyTail system directives, each
+  independently opt-in with Lite, Full, and Ultra strengths. Overview saves the
+  preferences used by canonical request dispatch on both Local and VPS and
+  warns about potential answer-quality loss while compression is enabled.
+- Consolidate Local tunnel controls into Remote Support with cloudflared and
+  Tailscale. Remove the Gateway Endpoint Tunnel switch and old tunnel API.
+  Remote support requires explicit Local deployment mode and operator-level
+  authorization; VPS exposes neither a working remote-support API nor controls.
+- Missing tunnel tools and Tailscale login/readiness failures are actionable
+  errors, never simulated success. No third-party tunnel agents are installed
+  automatically and unrelated Tailscale serve handlers are preserved.
+
 ## 2.4.32
 
 ### Keep-alive & idle socket stability

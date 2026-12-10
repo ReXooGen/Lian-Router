@@ -50,8 +50,8 @@ src/console/
                           `report/` (activity-report bookkeeping, batch hit, and the
                           recurring schedule the quota sweep fires) and `appeal/`
                           (banned-account appeal submission and verdict recheck)
-  tunnel/                 cloudflared quick-tunnel lifecycle (`/tunnel*`) that publishes this
-                          gateway publicly and outranks LIANROUTER_PUBLIC_BASE_URL while live
+  remote-support/         Local-only cloudflared/Tailscale management (`/remote-support*`)
+                          with live verified URL override and operator authorization
   update/                 launcher-mediated self-update (`/update*`): reads the launcher's
                           run/control.json and proxies its loopback control plane
 ```
@@ -701,6 +701,13 @@ IPs unless `privacyMode` is `full` (fail-closed: any read error masks).
   bodies are retained for Usage inspection; metadata is always stored, payload capture is opt-in.
 - `privacyMode` (`masked` | `full`, default `masked`) makes full client-IP display an explicit
   opt-in, and every reader fails closed to masked.
+- `rtkPruneEnabled` and `ponyTailEnabled` (both default `false`) opt into request
+  compression. Their `rtkPruneLevel` / `ponyTailLevel` strengths accept `lite`,
+  `full` (default), or `ultra`. RTK shortens bulky successful tool-result text;
+  PonyTail appends a minimal-change directive without replacing system text.
+  These tenant-scoped preferences apply to canonical requests before provider
+  dispatch on Local and VPS. Compression can discard useful context or bias
+  answers; the Overview warns while either transform is enabled.
 
 Writes merge so concurrent PATCHes to different keys do not clobber each other, then
 `bumpSettingsRevision()` notifies in-process consumers; the merge only touches whitelisted keys,
@@ -830,41 +837,34 @@ revoke them from the Share page. Revoking one child releases its canonical IP fo
 enrollment. Public responses are `no-store` and carry the locked-down API CSP, frame protection,
 `nosniff`, and `no-referrer`.
 
-## Tunnel (`tunnel/`)
+## Remote Support (`remote-support/`)
 
-`GET /tunnel` reads the state, `POST /tunnel/start` starts a cloudflared quick tunnel, and
-`POST /tunnel/stop` kills it. Reads take `dashboard:read`; start and stop take
-`dashboard:write` and audit `tunnel.started`, `tunnel.start_failed`, and `tunnel.stopped` — the
-failure row matters most, since it records who tried to expose the gateway and why it failed.
-Start is idempotent (a running tunnel is returned as-is, and concurrent starts share one attempt
-so two tabs cannot spawn two children) and bounded: it waits about 25 s for the host in
-cloudflared's stderr, and a missing binary, an early exit, or a silent child is a
-`tunnel_unavailable` / `tunnel_timeout` 502 after the child is killed. The host is taken from the
-quick-tunnel banner only; cloudflared also prints `https://api.trycloudflare.com` in its own
-error lines, and advertising that as the tunnel would point every recipient at the API.
+Overview consolidates tunnel controls into one Local-only Remote Support card.
+`GET /capabilities` reports the server deployment mode and whether the caller can
+manage remote support. The default mode is `vps`; only explicit
+`LIANROUTER_DEPLOYMENT_MODE=local` enables the service. The Local launcher and
+`dev:local` supply that value. This is a server-side restriction, not CSS hiding:
+VPS rejects remote-support requests and does not probe or start tunnel agents.
+The old `/tunnel*` routes and Gateway Endpoint toggle are removed.
 
-**State is process-local, and that is the whole design.** The host belongs to the child
-cloudflared process; a gateway restart kills the child, mints a new host on the next start, and
-makes the old one worthless. There is therefore no table, no migration, and no entry in
-`console_settings` — a persisted URL would advertise an address that stopped resolving the
-moment the process that owned it exited. `status().running` is true only once a host is actually
-advertised, not merely while a child exists, so the dashboard never offers a host mid-handshake
-or after a crash.
+`GET /remote-support` reads actual publisher state. `POST /remote-support/start`
+accepts `{tool: "cloudflared" | "tailscale"}`; `POST /remote-support/stop` stops
+only resources owned by this gateway. Host-wide tunnel management requires a
+tenant-bound platform-admin console decision, not an ordinary tenant API key.
+Existing console CSRF and mutation limits still apply.
 
-**The advertised origin is a layered override.** `src/config.ts` stays a leaf that only reads
-`LIANROUTER_PUBLIC_BASE_URL`; `src/runtime/public-base-url.ts` owns the one mutable value and
-`resolveEffectivePublicBaseUrl()` returns the live tunnel first, then the configured value, then
-`undefined` (request origin). Both call sites that hand an address to a recipient — the
-enrollment link in `domains/api-keys` and `apiBaseUrl` in the share payload — read the effective
-resolver, so starting a tunnel from the Overview card changes the links without editing `.env`.
-A stopped tunnel and a crashed one both clear the override.
+Neither publisher is installed automatically. Missing executables, Tailscale
+login/serve readiness, and launch failures are reported to the operator.
+`LIANROUTER_CLOUDFLARED_BIN` supports an explicit executable path.
+Cloudflared quick tunnels are gateway-owned and end with the gateway process;
+Tailscale background serving can survive restart and is checked against the
+recorded owned handler before being stopped. Unrelated Tailscale handlers are
+not reset. A verified active address becomes the effective public base URL for
+enrollment/share links; stop or exit clears the live override.
 
-**Process handling.** The child is spawned from an argument array (never a shell string) and is
-deliberately not unref'd: this process owns it, so an `exit` hook kills it with the gateway, and
-its `exit` event flips the status to not-running with an error rather than leaving a dead host
-advertised. stderr is drained for the child's whole life, keeping only a bounded tail to scan
-for the host — an unread pipe eventually blocks cloudflared. The child's environment is never
-logged. The binary comes from `LIANROUTER_CLOUDFLARED_BIN` (default `cloudflared` on PATH).
+Configure `TRUSTED_PROXY_CIDRS` for the actual forwarding peer so remote clients
+are not recorded as loopback. Public cloudflared URLs expose the gateway to the
+Internet; Tailscale Serve uses the operator's private tailnet.
 
 ## Update (`update/`)
 

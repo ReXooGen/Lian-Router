@@ -12,6 +12,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { createConsoleRouter, type ConsoleApiCompositionDeps } from "../../src/console/console-router";
+import { createAccessDecision } from "../../src/security/access-control";
 
 /** A db whose every property access throws, proving no query ran. */
 function throwingDb(): never {
@@ -90,5 +91,43 @@ describe("console router composition", () => {
       createConsoleRouter(compositionDeps({ resolvePeerAddress: () => null })),
     );
     expect(response.status).toBe(503);
+  });
+
+  test("capabilities distinguish Local operators, ordinary keys, and VPS", async () => {
+    const original = process.env.LIANROUTER_DEPLOYMENT_MODE;
+    const decision = (admin: boolean) => createAccessDecision({
+      id: "overview-operator", tenantId: "tenant-1",
+      scopes: admin ? ["dashboard:read", "platform:admin"] : ["dashboard:read"],
+    });
+    const capabilities = async (admin: boolean) => {
+      const router = createConsoleRouter(compositionDeps({ accessResolver: () => decision(admin) }));
+      const response = await router.handle(new Request("http://console.test/console/api/capabilities"));
+      expect(response.status).toBe(200);
+      return response.json();
+    };
+    try {
+      process.env.LIANROUTER_DEPLOYMENT_MODE = "local";
+      expect(await capabilities(true)).toEqual({ deploymentMode: "local", remoteSupport: true });
+      expect(await capabilities(false)).toEqual({ deploymentMode: "local", remoteSupport: false });
+      process.env.LIANROUTER_DEPLOYMENT_MODE = "vps";
+      expect(await capabilities(true)).toEqual({ deploymentMode: "vps", remoteSupport: false });
+      delete process.env.LIANROUTER_DEPLOYMENT_MODE;
+      expect(await capabilities(true)).toEqual({ deploymentMode: "vps", remoteSupport: false });
+    } finally {
+      if (original === undefined) delete process.env.LIANROUTER_DEPLOYMENT_MODE;
+      else process.env.LIANROUTER_DEPLOYMENT_MODE = original;
+    }
+  });
+
+  test("deployment capabilities require dashboard authentication and old tunnel routes are gone", async () => {
+    const router = createConsoleRouter(compositionDeps());
+    const response = await router.handle(new Request("http://console.test/console/api/capabilities"));
+    expect(response.status).toBe(401);
+    for (const path of ["/tunnel", "/tunnel/start", "/tunnel/stop"]) {
+      const removed = await router.handle(new Request(`http://console.test/console/api${path}`, {
+        method: path === "/tunnel" ? "GET" : "POST",
+      }));
+      expect(removed.status).toBe(404);
+    }
   });
 });

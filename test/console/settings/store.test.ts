@@ -42,6 +42,7 @@ describe("DrizzleRuntimeSettingsStore", () => {
     for (const key of REMOVED_RUNTIME_SETTING_KEYS) {
       expect(key in result).toBe(false);
     }
+    expect(result).toMatchObject({ rtkPruneEnabled: false, rtkPruneLevel: "full", ponyTailEnabled: false, ponyTailLevel: "full" });
   });
 
   test("defaults payload capture to metadata-only", async () => {
@@ -57,5 +58,20 @@ describe("DrizzleRuntimeSettingsStore", () => {
     for (const key of REMOVED_RUNTIME_SETTING_KEYS) {
       expect(key in result).toBe(false);
     }
+  });
+
+  test("persists compression toggles and strengths in the preferences bag", async () => {
+    const store = new DrizzleRuntimeSettingsStore(makeDb() as never);
+    const result = await store.update("tenant-1", {
+      rtkPruneEnabled: true, rtkPruneLevel: "lite", ponyTailEnabled: true, ponyTailLevel: "ultra",
+    });
+    expect(result).toMatchObject({ rtkPruneEnabled: true, rtkPruneLevel: "lite", ponyTailEnabled: true, ponyTailLevel: "ultra" });
+  });
+
+  test("tolerates invalid legacy strengths without enabling compression", async () => {
+    const row = { updatedAt: new Date(0), preferences: { rtkPruneLevel: "invalid", ponyTailLevel: null } };
+    const db = { select: () => ({ from: () => ({ where: () => ({ limit: async () => [row] }) }) }) };
+    const store = new DrizzleRuntimeSettingsStore(db as never);
+    expect(await store.get("tenant-1")).toMatchObject({ rtkPruneEnabled: false, rtkPruneLevel: "full", ponyTailEnabled: false, ponyTailLevel: "full" });
   });
 });

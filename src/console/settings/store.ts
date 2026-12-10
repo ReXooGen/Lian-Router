@@ -4,6 +4,7 @@ import type { LianRouterDatabase } from "../../persistence/postgres";
 import { consoleSettings, type ConsoleSettingsPreferences } from "../../persistence/schema";
 import { resolveRedisMode } from "../../persistence/readiness";
 import { bumpSettingsRevision } from "../../persistence/tenant-preferences";
+import { rtkLevel } from "../../transport/request/rtk/rtk-constants";
 import {
   RESPONSES_REASONING_SUMMARIES,
   type ResponsesReasoningSummary,
@@ -27,6 +28,10 @@ function mapRuntimeSettingsRow(row: typeof consoleSettings.$inferSelect | undefi
     redisModeActual: resolveRedisMode(),
     tenantConcurrencyLimit: prefs.tenantConcurrencyLimit ?? null,
     thinkingNormalizationEnabled: prefs.thinkingNormalizationEnabled === true,
+    rtkPruneEnabled: prefs.rtkPruneEnabled === true,
+    rtkPruneLevel: rtkLevel(prefs.rtkPruneLevel),
+    ponyTailEnabled: prefs.ponyTailEnabled === true,
+    ponyTailLevel: rtkLevel(prefs.ponyTailLevel),
     responsesReasoningSummary: isResponsesReasoningSummary(prefs.responsesReasoningSummary)
       ? prefs.responsesReasoningSummary
       : "detailed",
@@ -62,6 +67,10 @@ export class DrizzleRuntimeSettingsStore implements RuntimeSettingsStore {
       patchPrefs.responsesReasoningSummary = patch.responsesReasoningSummary;
     if (patch.telemetryPayloads !== undefined) patchPrefs.telemetryPayloads = patch.telemetryPayloads;
     if (patch.privacyMode !== undefined) patchPrefs.privacyMode = patch.privacyMode;
+    if (patch.rtkPruneEnabled !== undefined) patchPrefs.rtkPruneEnabled = patch.rtkPruneEnabled;
+    if (patch.rtkPruneLevel !== undefined) patchPrefs.rtkPruneLevel = patch.rtkPruneLevel;
+    if (patch.ponyTailEnabled !== undefined) patchPrefs.ponyTailEnabled = patch.ponyTailEnabled;
+    if (patch.ponyTailLevel !== undefined) patchPrefs.ponyTailLevel = patch.ponyTailLevel;
 
     const rows = await this.db
       .insert(consoleSettings)

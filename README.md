@@ -333,6 +333,14 @@ Useful endpoints:
 /share/:token public child-key enrollment
 ```
 
+Overview provides **Compression** on Local and VPS: independently enable RTK
+tool-output pruning and PonyTail system directives with Lite/Full/Ultra strengths.
+Both default off and can reduce answer quality. **Remote Support** (cloudflared
+or Tailscale) is Local-only and replaces the old Tunnel switch. The Local launcher
+enables it; manually started local gateways set `LIANROUTER_DEPLOYMENT_MODE=local`.
+VPS leaves the mode unset or `vps` and rejects tunnel management server-side.
+See [LOCAL.md](LOCAL.md#overview-controls) for prerequisites and lifecycle limits.
+
 ## Desktop launcher
 
 ### Existing VPS: Windows app without a browser window

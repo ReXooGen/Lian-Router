@@ -808,6 +808,12 @@ export interface ConsoleSettingsPreferences {
   tenantConcurrencyLimit?: number | null;
   /** Normalizes provider-native thinking config for non-user final turns. */
   thinkingNormalizationEnabled?: boolean;
+  /** Opt-in tool-result pruning; missing strength defaults to full. */
+  rtkPruneEnabled?: boolean;
+  rtkPruneLevel?: "lite" | "full" | "ultra";
+  /** Opt-in minimal-code system directive; missing strength defaults to full. */
+  ponyTailEnabled?: boolean;
+  ponyTailLevel?: "lite" | "full" | "ultra";
   responsesReasoningSummary?: "auto" | "concise" | "detailed";
   telemetryPayloads?: "bounded" | "none";
   privacyMode?: "masked" | "full";

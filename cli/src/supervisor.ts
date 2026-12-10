@@ -436,6 +436,8 @@ export class GatewaySupervisor {
     }
     Object.assign(env, this.options.env ?? {});
     env["PORT"] = String(this.options.port);
+    // This supervisor launches an operator-owned Local gateway, never the VPS service.
+    env["LIANROUTER_DEPLOYMENT_MODE"] = "local";
 
     let child: Subprocess<"ignore", "pipe", "pipe">;
     try {
