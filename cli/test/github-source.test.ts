@@ -87,6 +87,7 @@ const STABLE = {
   tag_name: "v2.5.0",
   html_url: "https://example.invalid/releases/2.5.0",
   published_at: "2026-02-01T00:00:00Z",
+  body: "## Changes\n- Fix update discovery\n<script>alert('literal text')</script>",
   prerelease: false,
   draft: false,
   assets: [
@@ -127,6 +128,7 @@ describe("GitHubReleaseSource", () => {
     expect(result.value).toEqual({
       version: "2.5.0",
       notesUrl: "https://example.invalid/releases/2.5.0",
+      releaseNotes: STABLE.body,
       publishedAt: "2026-02-01T00:00:00Z",
       assets: [
         {
@@ -137,6 +139,26 @@ describe("GitHubReleaseSource", () => {
         },
       ],
     });
+  });
+
+  it("bounds release notes to 16 KiB of UTF-8 text", async () => {
+    const result = await callSource(serveJson([{ ...STABLE, body: "🚀".repeat(20_000) }]), "stable");
+    expect(result.ok).toBe(true);
+    const release = result.value;
+    if (typeof release !== "object" || release === null || !("releaseNotes" in release)) {
+      throw new Error("release notes missing from source response");
+    }
+    const notes = release.releaseNotes;
+    if (typeof notes !== "string") throw new Error("release notes are not text");
+    expect(Buffer.byteLength(notes, "utf8")).toBeLessThanOrEqual(16_384);
+    expect(notes).not.toContain("�");
+  });
+
+  it("reports missing or malformed release notes honestly", async () => {
+    for (const body of [null, 123, "   "]) {
+      const result = await callSource(serveJson([{ ...STABLE, body }]), "stable");
+      expect(result.value).toMatchObject({ releaseNotes: null });
+    }
   });
 
   it("strips the tag prefix so the version is stored bare", async () => {

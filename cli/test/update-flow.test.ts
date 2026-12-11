@@ -111,6 +111,7 @@ function harness(options: HarnessOptions = {}): Harness {
         latest,
         available: options.available ?? true,
         notesUrl: `https://example.test/v${latest}`,
+        releaseNotes: "Fix update discovery.",
         publishedAt: "2026-10-20T10:00:00Z",
       };
     },
@@ -196,6 +197,7 @@ describe("update sequence ordering", () => {
         latest: "2.0.5",
         available: true,
         notesUrl: "https://example.test/v2.0.5",
+        releaseNotes: "Fix update discovery.",
         publishedAt: "2026-10-20T10:00:00Z",
       },
     ]);

@@ -874,6 +874,14 @@ last saw; `POST /update/start` asks the launcher to begin. Reads take
 `settings.update.started` with the current version as the target and the offered
 version in `detail`.
 
+**Sidebar check.** The button beside the gateway version explicitly calls
+`POST /update/check`. GitHub Releases supplies the latest compatible version
+and bounded plain-text release notes. A newer release changes the button to
+**Update**; hover or keyboard focus exposes the notes. Installing still uses
+the existing confirmation, verified download, replacement, and restart flow.
+Checks also work without a launcher, but a manually started gateway cannot
+install itself. Check failures are errors, never claims that it is up to date.
+
 **The launcher is the only writer.** The gateway cannot install an update: it
 does not own its binary, it cannot replace a file it is executing, and it is
 stopped in the middle of the operation. The launcher owns the install tree and
@@ -912,9 +920,9 @@ The wire shape is the dashboard's contract:
   "running": false, "progress": null }
 ```
 
-`latest`, `notesUrl`, and `publishedAt` are `null` when unknown; `available` and
-`launcher` are both `false` when no launcher is attached; `progress` is `null` or
-`{ phase, percent, message, bytesReceived, bytesTotal, error }` with the three
+`latest`, `notesUrl`, `releaseNotes`, and `publishedAt` are absent or `null` when
+unknown. `launcher` reports install capability, independently of release discovery.
+`progress` is `null` or `{ phase, percent, message, bytesReceived, bytesTotal, error }` with the three
 trailing fields `null` when absent. `phase: "error"` carries the reason in
 `error`.
 

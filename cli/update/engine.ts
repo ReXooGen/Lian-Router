@@ -25,7 +25,7 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { compareVersions } from "./contracts";
+import { compareVersions, normalizeReleaseNotes } from "./contracts";
 import type { UpdateChannel, UpdateInfo, UpdateProgress, UpdateSource } from "./contracts";
 import { ChecksumMismatchError, downloadToFile } from "./download";
 import { extractArchive } from "./extract";
@@ -87,6 +87,7 @@ export async function checkForUpdate(opts: {
     latest: release.version,
     available: newer && asset !== undefined,
     ...(release.notesUrl === undefined ? {} : { notesUrl: release.notesUrl }),
+    ...(release.releaseNotes === undefined ? {} : { releaseNotes: normalizeReleaseNotes(release.releaseNotes) }),
     ...(release.publishedAt === undefined ? {} : { publishedAt: release.publishedAt }),
     ...(asset === undefined ? {} : { assetUrl: asset.url, assetName: asset.name }),
     ...(asset?.checksum === undefined ? {} : { checksum: asset.checksum }),

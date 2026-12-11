@@ -22,7 +22,7 @@
  *    mandatory verification step refuses it rather than installing unverified
  *    bytes.
  */
-import { compareVersions, normalizeVersion } from "./contracts";
+import { compareVersions, normalizeReleaseNotes, normalizeVersion } from "./contracts";
 import type { RawRelease, ReleaseAsset, UpdateChannel, UpdateSource } from "./contracts";
 
 /** Repository origin, as configured in `.git/config` for this checkout. */
@@ -31,7 +31,7 @@ export const UPDATE_REPO = "ReXooGen/Lian-Router";
 const DEFAULT_RELEASES_URL = `https://api.github.com/repos/${UPDATE_REPO}/releases`;
 
 /**
- * CLI-only override for the release feed. Read once at module load so the value
+ * Optional override for the release feed. Read once at module load so the value
  * is stable for the process; a mid-run change would make the version check and
  * the download disagree about which host is authoritative.
  */
@@ -72,6 +72,7 @@ interface GitHubReleaseJson {
   readonly tag_name: string;
   readonly html_url: string;
   readonly published_at: string;
+  readonly body: string | null;
   readonly prerelease: boolean;
   readonly draft: boolean;
   readonly assets: readonly GitHubAssetJson[];
@@ -159,6 +160,7 @@ interface RawReleaseFields {
   readonly tag_name?: unknown;
   readonly html_url?: unknown;
   readonly published_at?: unknown;
+  readonly body?: unknown;
   readonly prerelease?: unknown;
   readonly draft?: unknown;
   readonly assets?: unknown;
@@ -173,7 +175,7 @@ function parseRelease(value: unknown): GitHubReleaseJson | undefined {
   if (typeof value !== "object" || value === null) {
     return undefined;
   }
-  const { tag_name: tag, html_url: url, published_at: published, prerelease, draft, assets } =
+  const { tag_name: tag, html_url: url, published_at: published, body, prerelease, draft, assets } =
     value as RawReleaseFields;
   if (typeof tag !== "string" || typeof url !== "string" || draft === true) {
     return undefined;
@@ -191,6 +193,7 @@ function parseRelease(value: unknown): GitHubReleaseJson | undefined {
     tag_name: tag,
     html_url: url,
     published_at: typeof published === "string" ? published : "",
+    body: normalizeReleaseNotes(body),
     prerelease: prerelease === true,
     draft: false,
     assets: parsedAssets,
@@ -285,6 +288,7 @@ export class GitHubReleaseSource implements UpdateSource {
     return {
       version: normalizeVersion(newest.tag_name),
       notesUrl: newest.html_url,
+      releaseNotes: newest.body,
       ...(newest.published_at.length > 0 ? { publishedAt: newest.published_at } : {}),
       assets,
     };

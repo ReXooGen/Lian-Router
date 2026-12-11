@@ -1,19 +1,16 @@
 // Update control-plane contracts and operations.
 //
-// The dashboard asks two questions: "is there a newer release for this install"
-// and "start installing it". Neither can be answered here. The gateway does not
-// own its own binary, cannot replace a file it is executing, and dies in the
-// middle of the operation — the launcher owns all three. So this domain is a
-// proxy: it reads the handshake the launcher publishes in
-// `<installRoot>/run/control.json`, dials the launcher's loopback control port
-// with the shared token, and reshapes the answer for the browser. The token
-// stays inside `launcher-client.ts`; no response here ever carries it.
+// Release discovery works for every gateway, including manual installs. Only
+// the launcher owns installation: it survives replacing and restarting the
+// gateway. Its loopback token stays inside `launcher-client.ts`.
 
 import type { ConsoleAccessResolver } from "../auth/access";
 import type { AuditSink } from "../domains/audit/contracts";
 import { ConsoleDomainError, requireTenantScope } from "../shared/errors";
 import type { AccessDecision } from "../../security/access-control";
 import { LIANROUTER_VERSION } from "../../transport/version";
+import { compareVersions, normalizeReleaseNotes, type UpdateSource } from "../../../cli/update/contracts";
+import { checkForUpdate } from "../../../cli/update/engine";
 import {
   checkLauncherUpdate,
   fetchLauncherUpdateState,
@@ -37,10 +34,9 @@ export interface UpdateProgressResponse {
 /**
  * The dashboard's whole update surface.
  *
- * `launcher` is false when no launcher is attached — an install started by hand,
- * a stripped build, or a launcher that just exited. `available` is false in that
- * case too, because "there might be an update but nothing can install it" is not
- * a state the UI can act on.
+ * `launcher` indicates whether an install can be started. `available` describes
+ * the release independently: a manual install can discover an update but must
+ * attach a launcher before installing it.
  */
 export interface UpdateStatusResponse {
   readonly launcher: boolean;
@@ -48,6 +44,7 @@ export interface UpdateStatusResponse {
   readonly latest: string | null;
   readonly available: boolean;
   readonly notesUrl: string | null;
+  readonly releaseNotes?: string | null;
   readonly publishedAt: string | null;
   readonly running: boolean;
   readonly progress: UpdateProgressResponse | null;
@@ -59,7 +56,7 @@ export interface UpdateStartResponse {
 }
 
 /**
- * `POST /update/check`: the snapshot the launcher just read.
+ * `POST /update/check`: the release metadata just read.
  *
  * Only the snapshot, not the whole status: `running` and `progress` describe an
  * install this route cannot observe, and the dashboard refetches `GET /update`
@@ -71,12 +68,14 @@ export interface UpdateCheckResponse {
   readonly latest: string;
   readonly available: boolean;
   readonly notesUrl: string | null;
+  readonly releaseNotes?: string | null;
   readonly publishedAt: string | null;
 }
 
 export interface UpdateRoutesConfig {
   readonly accessResolver: ConsoleAccessResolver;
   readonly auditSink?: AuditSink;
+  readonly releaseSource?: UpdateSource;
 }
 
 /** The access-checked operations the routes call; each takes the caller's decision. */
@@ -118,10 +117,11 @@ function toStatus(
 ): UpdateStatusResponse {
   return {
     launcher,
-    current: snapshot?.current ?? LIANROUTER_VERSION,
+    current: LIANROUTER_VERSION,
     latest: snapshot?.latest ?? null,
-    available: launcher && (snapshot?.available ?? false),
+    available: snapshot !== null && snapshot.available && compareVersions(snapshot.latest, LIANROUTER_VERSION) > 0,
     notesUrl: snapshot?.notesUrl ?? null,
+    releaseNotes: normalizeReleaseNotes(snapshot?.releaseNotes),
     publishedAt: snapshot?.publishedAt ?? null,
     running,
     progress: progress === null ? null : toProgress(progress),
@@ -129,17 +129,41 @@ function toStatus(
 }
 
 export function createUpdateOperations(config: UpdateRoutesConfig): UpdateOperations {
+  // One last successful snapshot and one in-flight metadata read per route
+  // instance; no release history or unbounded per-request cache is retained.
+  let lastCheck: LauncherSnapshot | null = null;
+  let metadataCheck: Promise<LauncherSnapshot> | undefined;
+  const checkMetadata = (): Promise<LauncherSnapshot> => {
+    if (metadataCheck !== undefined) return metadataCheck;
+    metadataCheck = checkForUpdate({
+      currentVersion: LIANROUTER_VERSION,
+      ...(config.releaseSource === undefined ? {} : { source: config.releaseSource }),
+    }).then((info): LauncherSnapshot => ({
+      current: LIANROUTER_VERSION,
+      latest: info.latest,
+      available: info.available,
+      notesUrl: info.notesUrl ?? null,
+      releaseNotes: normalizeReleaseNotes(info.releaseNotes),
+      publishedAt: info.publishedAt ?? null,
+    })).catch((error: unknown) => {
+      throw new ConsoleDomainError(
+        "update_check_unavailable", 502,
+        error instanceof Error ? error.message : "Release discovery is unavailable",
+      );
+    }).finally(() => { metadataCheck = undefined; });
+    return metadataCheck;
+  };
   return {
     async status(access: AccessDecision | undefined): Promise<UpdateStatusResponse> {
       requireTenantScope(access, "dashboard:read");
       const handshake = await currentHandshake();
-      if (handshake === undefined) return toStatus(false, null, false, null);
+      if (handshake === undefined) return toStatus(false, lastCheck, false, null);
       const state = await fetchLauncherUpdateState(handshake);
       // A launcher that cannot be read is reported as absent, not as an error:
       // the dashboard's honest rendering of "no update control" is the same
       // whether the launcher never existed or just exited.
-      if (!state.ok) return toStatus(false, null, false, null);
-      return toStatus(true, state.data.snapshot, state.data.running, state.data.progress);
+      if (!state.ok) return toStatus(false, lastCheck, false, null);
+      return toStatus(true, state.data.snapshot ?? lastCheck, state.data.running, state.data.progress);
     },
 
     async check(access: AccessDecision | undefined): Promise<UpdateCheckResponse> {
@@ -151,37 +175,32 @@ export function createUpdateOperations(config: UpdateRoutesConfig): UpdateOperat
       // hands back.
       requireTenantScope(access, "dashboard:read");
       const handshake = await currentHandshake();
+      let snapshot: LauncherSnapshot;
       if (handshake === undefined) {
-        throw new ConsoleDomainError(
-          "launcher_unavailable",
-          503,
-          "The launcher is not running; start LianRouter from the CLI to check for updates",
-        );
-      }
-      const checked = await checkLauncherUpdate(handshake);
-      if (!checked.ok) {
-        if (checked.status === 409) {
+        snapshot = await checkMetadata();
+      } else {
+        const checked = await checkLauncherUpdate(handshake);
+        if (checked.ok) {
+          snapshot = checked.data;
+        } else if (checked.status === undefined) {
+          // A stale handshake is not an installation manager, but it must not
+          // prevent the gateway from reading public release metadata.
+          snapshot = await checkMetadata();
+        } else if (checked.status === 409) {
           throw new ConsoleDomainError("update_in_progress", 409, checked.error);
+        } else {
+          throw new ConsoleDomainError("launcher_error", 502, checked.error);
         }
-        if (checked.status === undefined) {
-          // Readable handshake, dead socket: the launcher exited between the
-          // file read and the call, which is the same operator-facing fact as
-          // "no launcher at all".
-          throw new ConsoleDomainError("launcher_unavailable", 503, checked.error);
-        }
-        throw new ConsoleDomainError("launcher_error", 502, checked.error);
       }
-      // No audit row. `start` is recorded because it changes the installation
-      // and the operator may need to explain it later; a check changes nothing
-      // durable, and the launcher performs the identical check unattended at
-      // boot. Recording it would log a read as an action and make the audit
-      // trail noisier than the events it exists to describe.
+      lastCheck = snapshot;
+      // Discovery is read-only. Only installation is written to the audit log.
       return {
-        current: checked.data.current,
-        latest: checked.data.latest,
-        available: checked.data.available,
-        notesUrl: checked.data.notesUrl,
-        publishedAt: checked.data.publishedAt,
+        current: LIANROUTER_VERSION,
+        latest: snapshot.latest,
+        available: snapshot.available && compareVersions(snapshot.latest, LIANROUTER_VERSION) > 0,
+        notesUrl: snapshot.notesUrl,
+        releaseNotes: normalizeReleaseNotes(snapshot.releaseNotes),
+        publishedAt: snapshot.publishedAt,
       };
     },
 
@@ -215,7 +234,7 @@ export function createUpdateOperations(config: UpdateRoutesConfig): UpdateOperat
       await config.auditSink?.record({
         access: authorized,
         action: "settings.update.started",
-        target: snapshot?.current ?? LIANROUTER_VERSION,
+        target: LIANROUTER_VERSION,
         detail: { latest: snapshot?.latest ?? null },
       });
       return { accepted: true };

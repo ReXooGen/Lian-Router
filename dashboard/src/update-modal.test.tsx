@@ -68,6 +68,9 @@ mock.module("./lib/api", () => ({
 }));
 
 const { UpdateModal } = await import("./components/UpdateModal");
+// These consumers must load after the portal/API module seams above are registered.
+const { VersionUpdateControl } = await import("./components/VersionUpdateControl");
+const { ReleaseNotes } = await import("./components/ReleaseNotes");
 const { useCheckUpdate, useStartUpdate } = await import("./lib/hooks/update");
 const { queryKeys } = await import("./lib/query-keys");
 
@@ -80,25 +83,22 @@ const AVAILABLE: UpdateStatus = {
   publishedAt: "2026-10-20T10:00:00Z",
   running: false,
   progress: null,
+  releaseNotes: "Fixes update checks and preserves gateway settings.",
 };
 
 function statusWith(overrides: Partial<UpdateStatus>): UpdateStatus {
   return { ...AVAILABLE, ...overrides };
 }
 
-function render(status: UpdateStatus | undefined): string {
+function render(status: UpdateStatus | undefined, open = true): string {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   if (status) client.setQueryData(queryKeys.update.status, status);
   return renderToStaticMarkup(
-    createElement(QueryClientProvider, { client }, createElement(UpdateModal)),
+    <QueryClientProvider client={client}><UpdateModal open={open} /></QueryClientProvider>,
   );
 }
 
-/**
- * Renders the manual-open path, which is the only one that shows the idle
- * "no update available" view — the automatic path returns null when there is
- * nothing installable.
- */
+/** Explicit opens can inspect idle metadata without claiming an install. */
 function renderManual(status: UpdateStatus): string {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   client.setQueryData(queryKeys.update.status, status);
@@ -128,8 +128,9 @@ afterAll(() => {
 });
 
 describe("update modal", () => {
-  test("renders nothing when no update is available", () => {
-    expect(render(statusWith({ available: false }))).toBe("");
+  test("release discovery alone never opens the install confirmation", () => {
+    expect(render(AVAILABLE, false)).toBe("");
+    expect(render(statusWith({ available: false }), false)).toBe("");
   });
 
   test("offers the target version and the install action", () => {
@@ -143,6 +144,7 @@ describe("update modal", () => {
     expect(markup).toContain("2026");
     expect(markup).toContain("Release notes");
     expect(markup).toContain("Install update");
+    expect(markup).toContain("Fixes update checks and preserves gateway settings.");
   });
 
   test("confirming posts to the start endpoint", async () => {
@@ -160,9 +162,7 @@ describe("update modal", () => {
   });
 
   test("the no-update view offers a check that calls the check endpoint", () => {
-    // The automatic path returns null when nothing is available, so the idle
-    // view is only reachable through a manual open.
-    expect(render(statusWith({ available: false }))).toBe("");
+    expect(render(statusWith({ available: false }), false)).toBe("");
     const manual = renderManual(statusWith({ available: false }));
     expect(manual).toContain("No update available");
     expect(manual).toContain("Check again");
@@ -188,6 +188,7 @@ describe("update modal", () => {
     expect(markup).toContain("in the terminal");
     expect(markup).not.toContain("Install update");
     expect(markup).not.toContain("Later");
+    expect(markup).toContain("cannot install updates automatically");
   });
 
   test("shows the phase, percent and transfer size while installing", () => {
@@ -229,5 +230,61 @@ describe("update modal", () => {
     expect(markup).toContain('role="alert"');
     expect(markup).toContain("Checksum mismatch for lianrouter-2.0.5.zip");
     expect(markup).toContain("Retry");
+  });
+
+  test("missing release notes are explained rather than invented", () => {
+    const markup = render(statusWith({ releaseNotes: undefined }));
+    expect(markup).toContain("Release notes are unavailable");
+    expect(markup).toContain("View release on GitHub");
+  });
+
+  test("release notes are escaped plain text and unsafe links are not rendered", () => {
+    const markup = renderToStaticMarkup(
+      <ReleaseNotes notes={'<script>alert("release")</script>\n**Actual notes**'} notesUrl="javascript:alert(1)" />,
+    );
+    expect(markup).toContain("&lt;script&gt;");
+    expect(markup).toContain("**Actual notes**");
+    expect(markup).not.toContain("<script>");
+    expect(markup).not.toContain("javascript:");
+    expect(markup).toContain("https://github.com/ReXooGen/Lian-Router/releases");
+  });
+
+  test("idle and manual installs keep a check control beside the live version", () => {
+    for (const launcher of [true, false]) {
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      client.setQueryData(queryKeys.update.status, statusWith({ launcher, available: false, latest: null }));
+      const markup = renderToStaticMarkup(<QueryClientProvider client={client}><VersionUpdateControl /></QueryClientProvider>);
+      expect(markup).toContain("v2.0.0");
+      expect(markup).toContain(">Check for update</span>");
+      expect(markup).not.toContain("disabled=\"\"");
+      expect(markup).not.toContain("up to date");
+    }
+  });
+
+  test("a discovered release offers Update without opening an install dialog", () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(queryKeys.update.status, AVAILABLE);
+    const markup = renderToStaticMarkup(<QueryClientProvider client={client}><VersionUpdateControl /></QueryClientProvider>);
+    expect(markup).toContain(">Update</span>");
+    expect(markup).toContain('aria-haspopup="dialog"');
+    expect(markup).not.toContain("Install update");
+  });
+
+  test("running installs remain reachable even when no release is marked available", () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(queryKeys.update.status, statusWith({ running: true, available: false }));
+    const markup = renderToStaticMarkup(<QueryClientProvider client={client}><VersionUpdateControl /></QueryClientProvider>);
+    expect(markup).toContain("View progress");
+  });
+
+  test("idle feedback distinguishes matching release metadata from incompatible newer metadata", () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = () => renderToStaticMarkup(<QueryClientProvider client={client}><VersionUpdateControl /></QueryClientProvider>);
+    client.setQueryData(queryKeys.update.status, statusWith({ latest: "v2.0.0", available: false }));
+    expect(view()).toContain("Up to date with the latest checked release.");
+    client.setQueryData(queryKeys.update.status, statusWith({ latest: "2.0.5", available: false }));
+    const markup = view();
+    expect(markup).toContain("No compatible update available");
+    expect(markup).not.toContain("Up to date");
   });
 });

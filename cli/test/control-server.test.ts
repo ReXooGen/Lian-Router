@@ -214,6 +214,7 @@ describe("POST /update/check", () => {
     current: "2.2.0",
     latest: "2.2.2",
     available: true,
+    releaseNotes: "Fix update discovery.",
   };
 
   test("publishes the snapshot it resolved and returns it", async () => {

@@ -1305,7 +1305,14 @@ async function checkUpdateNow(installRoot: string): Promise<UpdateSnapshot> {
   const info = await engine.checkForUpdate({
     currentVersion: await resolveGatewayVersion(installRoot, CLI_VERSION),
   });
-  return { current: info.current, latest: info.latest, available: info.available };
+  return {
+    current: info.current,
+    latest: info.latest,
+    available: info.available,
+    ...(info.notesUrl === undefined ? {} : { notesUrl: info.notesUrl }),
+    ...(info.releaseNotes === undefined ? {} : { releaseNotes: info.releaseNotes }),
+    ...(info.publishedAt === undefined ? {} : { publishedAt: info.publishedAt }),
+  };
 }
 
 /**

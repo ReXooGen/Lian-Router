@@ -1,6 +1,14 @@
 # Changelog
 
-## Unreleased
+## 2.4.33
+
+### Sidebar update check and release notes
+
+The sidebar offers **Check for update** beside the running version. A successful
+GitHub release check changes it to **Update** when a newer compatible release is
+available. Hover or keyboard focus shows fetched release notes, with a link to
+the release. Update opens the launcher-managed install confirmation and progress
+flow; manually started gateways can check metadata but cannot replace themselves.
 
 ### Overview compression and Local remote support
 

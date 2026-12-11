@@ -23,6 +23,7 @@ export interface UpdateFlowInfo {
   readonly latest: string;
   readonly available: boolean;
   readonly notesUrl?: string;
+  readonly releaseNotes?: string | null;
   readonly publishedAt?: string;
 }
 
@@ -101,6 +102,7 @@ export async function runUpdateSequence(deps: UpdateFlowDeps): Promise<void> {
     latest: info.latest,
     available: info.available,
     ...(info.notesUrl === undefined ? {} : { notesUrl: info.notesUrl }),
+    ...(info.releaseNotes === undefined ? {} : { releaseNotes: info.releaseNotes }),
     ...(info.publishedAt === undefined ? {} : { publishedAt: info.publishedAt }),
   });
   if (!info.available) {

@@ -1112,13 +1112,8 @@ html[data-content-width="full"] .app-shell-root {
   flex: none;
 }
 
-/* The control only renders when it can act (see `updateButtonState().hidden`),
- * so it has no neutral idle look: every rendered state is green. The green is
- * mixed toward `--text-primary` because the raw token fails contrast as 10px
- * text on the light sidebar — `#4c9368` on the composited glass surface
- * (`#fefcf7`) is 3.6:1, while the 65/35 mix reaches 4.9:1 resting and 4.5:1 on
- * the stronger available background. The hue is unchanged; only luminance
- * moves, so both themes stay green rather than drifting to a different colour. */
+/* Compact neutral check control; only a discovered release gets the green
+ * install accent. Tokens preserve the sidebar's light/dark contrast. */
 .brand-update-button {
   display: inline-flex;
   align-items: center;
@@ -1126,9 +1121,9 @@ html[data-content-width="full"] .app-shell-root {
   min-width: 0;
   padding: 1px 5px;
   border-radius: 999px;
-  border: 1px solid color-mix(in srgb, var(--green) 32%, transparent);
-  background: color-mix(in srgb, var(--green) 14%, transparent);
-  color: color-mix(in srgb, var(--green) 65%, var(--text-primary));
+  border: 1px solid var(--border-strong);
+  background: var(--surface-muted);
+  color: var(--text-secondary);
   font-size: 10px;
   font-weight: 600;
   line-height: 1.4;
@@ -1136,8 +1131,8 @@ html[data-content-width="full"] .app-shell-root {
 }
 
 .brand-update-button:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--green) 22%, transparent);
-  border-color: color-mix(in srgb, var(--green) 48%, transparent);
+  background: var(--surface-hover);
+  border-color: var(--text-secondary);
 }
 
 .brand-update-button:active:not(:disabled) {
@@ -1149,12 +1144,11 @@ html[data-content-width="full"] .app-shell-root {
   cursor: not-allowed;
 }
 
-/* Accent tone is the only signal an update exists without opening the modal.
- * Same green as the resting state, raised in weight — background and border
- * get stronger, not a different hue. */
+/* The green mix keeps small available-state text legible in both themes. */
 .brand-update-button--available {
   border-color: var(--green);
   background: color-mix(in srgb, var(--green) 22%, transparent);
+  color: color-mix(in srgb, var(--green) 65%, var(--text-primary));
 }
 
 .brand-update-button--available:hover:not(:disabled) {
@@ -1174,6 +1168,87 @@ html[data-content-width="full"] .app-shell-root {
   border-radius: 999px;
   background: var(--green);
   flex: none;
+}
+
+.brand-update-button:focus-visible,
+.brand-update-feedback button:focus-visible,
+.update-release-notes a:focus-visible,
+.update-release-notes-text:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 3px;
+}
+
+.brand-update-button svg { flex: none; }
+.brand-update-spinner { animation: brand-update-spin 1s linear infinite; }
+@keyframes brand-update-spin { to { transform: rotate(360deg); } }
+
+.brand-update-feedback {
+  margin-top: 5px;
+  color: var(--text-secondary);
+  font-size: 10px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.brand-update-feedback button {
+  color: var(--text-primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* Portalled above the mobile rail, never inside its clipping/transform box. */
+.brand-update-preview {
+  position: fixed;
+  z-index: 85;
+  width: min(360px, calc(100vw - 24px));
+  padding: 14px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border-strong);
+  background: var(--popover-bg);
+  box-shadow: var(--shadow-popout);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+}
+
+.brand-update-preview-version {
+  margin-bottom: 10px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.update-release-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+}
+
+.update-release-notes h3 {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--text-primary);
+}
+
+.update-release-notes-text {
+  max-height: min(260px, 40dvh);
+  padding: 2px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.update-release-notes a {
+  align-self: flex-start;
+  color: var(--text-primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 /* Navigation Groups */

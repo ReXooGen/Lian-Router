@@ -24,7 +24,7 @@ export function createUpdateRoutes(config: UpdateRoutesConfig): Elysia {
     })
     .post("/check", async ({ request, set }) => {
       try {
-        // 200 with the snapshot: the launcher did the work inside the request,
+        // 200 with the snapshot: discovery completed inside the request,
         // so there is nothing left in flight for the dashboard to poll. A
         // caller that gets `update_in_progress` should refetch `GET /update`
         // instead — the install it collided with is already reporting progress.

@@ -14,6 +14,8 @@ export interface UpdateInfo {
   readonly latest: string;
   readonly available: boolean;
   readonly notesUrl?: string;
+  /** Unrendered release body, bounded to 16 KiB of UTF-8 text. */
+  readonly releaseNotes?: string | null;
   readonly publishedAt?: string;
   readonly assetUrl?: string;
   readonly assetName?: string;
@@ -59,6 +61,7 @@ export interface UpdateSource {
 export interface RawRelease {
   readonly version: string;
   readonly notesUrl?: string;
+  readonly releaseNotes?: string | null;
   readonly publishedAt?: string;
   readonly assets: readonly ReleaseAsset[];
 }
@@ -73,6 +76,23 @@ export interface ReleaseAsset {
 interface ParsedVersion {
   readonly core: readonly number[];
   readonly prerelease: readonly string[];
+}
+
+/** Keeps release bodies as inert text and limits what control snapshots retain. */
+export function normalizeReleaseNotes(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const text = value.slice(0, 16_384).trim();
+  if (text.length === 0) return null;
+  let bytes = 0;
+  let end = 0;
+  while (end < text.length) {
+    const code = text.codePointAt(end)!;
+    const size = code <= 0x7f ? 1 : code <= 0x7ff ? 2 : code <= 0xffff ? 3 : 4;
+    if (bytes + size > 16_384) break;
+    bytes += size;
+    end += code > 0xffff ? 2 : 1;
+  }
+  return text.slice(0, end);
 }
 
 /** Strips surrounding whitespace and a leading `v`, so tags and package versions compare alike. */

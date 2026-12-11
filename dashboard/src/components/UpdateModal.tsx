@@ -5,10 +5,9 @@ import { formatBytes } from "../lib/format";
 import { useCheckUpdate, useStartUpdate, useUpdateStatus } from "../lib/hooks/update";
 import { versionLabel } from "../lib/update-view";
 import { Button } from "./ui/button";
+import { ReleaseNotes } from "./ReleaseNotes";
 import { Dialog } from "./ui/dialog";
 
-/** Version string the operator dismissed, so a newer release opens the modal again. */
-const DISMISSED_VERSION_KEY = "lianrouter.update.dismissed";
 
 /** The launcher kills and restarts the gateway; `/health` is the first route
  * back, so it is the only reliable liveness probe during that window. */
@@ -136,21 +135,8 @@ function VersionRows({ status }: { readonly status: UpdateStatus }): ReactElemen
   );
 }
 
-/**
- * Offers the release the launcher reported and drives the install.
- *
- * The modal owns no update state of its own: `GET /console/api/update` is the
- * only source of truth for availability and progress, and `POST /update/start`
- * is the only action. Once the install stops running the launcher is restarting
- * the gateway, so the modal switches to a `/health` wait and reloads the page
- * when the gateway answers — every console request fails until then.
- *
- * `open`/`onClose` are the manual path used by the brand-header button. Passing
- * `open` bypasses the availability and dismissal guards, because a manual open
- * means the operator asked to see the update state — including the case where
- * there is nothing to install. Without them the modal keeps its automatic
- * behaviour, so existing embeds are unaffected.
- */
+/** Explicit install confirmation and real launcher progress/recovery. Merely
+ * discovering a release never interrupts the sidebar's release preview. */
 export interface UpdateModalProps {
   readonly open?: boolean;
   readonly onClose?: () => void;
@@ -160,9 +146,6 @@ export function UpdateModal({ open: manualOpen = false, onClose }: UpdateModalPr
   const statusQuery = useUpdateStatus();
   const startUpdate = useStartUpdate();
   const checkUpdate = useCheckUpdate();
-  const [dismissedVersion, setDismissedVersion] = useState<string | null>(() =>
-    typeof localStorage === "undefined" ? null : localStorage.getItem(DISMISSED_VERSION_KEY),
-  );
   const [closed, setClosed] = useState(false);
   const [recovery, setRecovery] = useState<"none" | "waiting" | "timeout">("none");
   const sawRunning = useRef(false);
@@ -176,10 +159,6 @@ export function UpdateModal({ open: manualOpen = false, onClose }: UpdateModalPr
     if (running) sawRunning.current = true;
   }, [running]);
 
-  // A newer release re-opens a modal the operator closed for the previous one.
-  useEffect(() => {
-    setClosed(false);
-  }, [status?.latest]);
 
   // Opening from the brand header is an explicit request, so it clears the
   // closed flag the previous dismissal or restart-wait left behind.
@@ -234,20 +213,8 @@ export function UpdateModal({ open: manualOpen = false, onClose }: UpdateModalPr
 
   const target = status?.latest ?? status?.current ?? null;
 
-  /**
-   * A manual open is closed by the operator's own request, so it must not
-   * record a dismissal — otherwise closing a "you are up to date" check would
-   * silently suppress the automatic prompt for a release that lands later. It
-   * still marks the dialog closed, because the restart-wait branch reads that
-   * flag to stay out of the way while `/health` is polled.
-   */
+  /** Hiding restart progress keeps the real health recovery poll alive. */
   const dismiss = (): void => {
-    if (!manualOpen && status?.latest != null) {
-      setDismissedVersion(status.latest);
-      if (typeof localStorage !== "undefined") {
-        localStorage.setItem(DISMISSED_VERSION_KEY, status.latest);
-      }
-    }
     setClosed(true);
     if (manualOpen) onClose?.();
   };
@@ -279,21 +246,15 @@ export function UpdateModal({ open: manualOpen = false, onClose }: UpdateModalPr
           </p>
           <p style={{ fontSize: "12px", color: "var(--text-secondary)", lineHeight: 1.5 }}>
             {waiting
-              ? "The install finished. The console reloads itself as soon as the gateway answers."
-              : `LianRouter ${target ?? "the new release"} was installed. Start the gateway from the launcher, then reload.`}
+              ? "Waiting for the gateway to return. The console reloads when it answers."
+              : "The gateway has not returned. Check the launcher for the install result, start the gateway if needed, then reload."}
           </p>
         </div>
       </Dialog>
     );
   }
 
-  // Automatic mode only surfaces an installable release the operator has not
-  // dismissed. A manual open skips both gates: the operator asked to see the
-  // update state, and a dismissed prompt is not an answer to that question.
-  if (!manualOpen) {
-    if (!status || !status.available || closed) return null;
-    if (status.latest !== null && dismissedVersion === status.latest) return null;
-  }
+  if (!manualOpen) return null;
 
   const label = target ?? status?.current ?? null;
 
@@ -309,14 +270,16 @@ export function UpdateModal({ open: manualOpen = false, onClose }: UpdateModalPr
             <Button variant="secondary" size="sm" onClick={dismiss}>
               Close
             </Button>
-            <Button
-              variant="primary"
-              size="sm"
-              loading={startUpdate.isPending}
-              onClick={() => startUpdate.mutate()}
-            >
-              Retry
-            </Button>
+            {status?.launcher ? (
+              <Button
+                variant="primary"
+                size="sm"
+                loading={startUpdate.isPending}
+                onClick={() => startUpdate.mutate()}
+              >
+                Retry
+              </Button>
+            ) : null}
           </>
         }
       >
@@ -345,8 +308,7 @@ export function UpdateModal({ open: manualOpen = false, onClose }: UpdateModalPr
     );
   }
 
-  // A manual open always renders something. Both states below are unreachable
-  // in automatic mode, which returned above when there was nothing to install.
+  // Explicit opens always explain the current state, including loading/errors.
   if (status === undefined) {
     return (
       <Dialog
@@ -395,20 +357,16 @@ export function UpdateModal({ open: manualOpen = false, onClose }: UpdateModalPr
       >
         <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
           <p style={{ fontSize: "13px", color: "var(--text-secondary)", lineHeight: 1.5 }}>
-            {!status.launcher
-              ? `This install is running LianRouter ${currentLabel}.`
-              : status.latest === null
-                ? // The launcher has reported nothing, so `current` is only the
-                  // gateway's own compiled version. Claiming to be on the newest
-                  // release here is a statement no one made.
-                  "The launcher has not checked for a release yet."
-                : `This install is on the newest release the launcher reports: LianRouter ${currentLabel}.`}
+            {status.latest === null
+              ? "No release check has completed yet."
+              : `No compatible update was found in the latest check. This install is running LianRouter ${currentLabel}.`}
           </p>
           <VersionRows status={status} />
+          {checkUpdate.isError ? <p role="alert" style={{ color: "var(--red)", fontSize: "12px" }}>Update check failed: {checkUpdate.error.message}</p> : null}
           <p style={{ fontSize: "12px", color: "var(--text-tertiary)", lineHeight: 1.5 }}>
             {status.launcher
-              ? "The launcher checks once when it starts; this button asks it to read the release feed again now."
-              : "This gateway was not started by the lianrouter launcher, so it cannot install updates. Run lianrouter update in the terminal."}
+              ? "Check again reads the latest GitHub release metadata. Installation requires a separate confirmation."
+              : "Release checks work without the launcher, but this gateway cannot install updates automatically. Run lianrouter update in the terminal."}
           </p>
         </div>
       </Dialog>
@@ -436,7 +394,7 @@ export function UpdateModal({ open: manualOpen = false, onClose }: UpdateModalPr
               Install update
             </Button>
           </>
-        ) : undefined
+        ) : <Button variant="secondary" size="sm" onClick={dismiss}>Close</Button>
       }
     >
       <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
@@ -444,23 +402,15 @@ export function UpdateModal({ open: manualOpen = false, onClose }: UpdateModalPr
           LianRouter {label} is available for this install.
         </p>
         <VersionRows status={status} />
-        {status.notesUrl === null ? null : (
-          <a
-            href={status.notesUrl}
-            target="_blank"
-            rel="noreferrer"
-            style={{ fontSize: "12px", color: "var(--status-info)" }}
-          >
-            Release notes
-          </a>
-        )}
+        <ReleaseNotes notes={status.releaseNotes} notesUrl={status.notesUrl} />
+        {startUpdate.isError ? <p role="alert" style={{ color: "var(--red)", fontSize: "12px" }}>Update did not start: {startUpdate.error.message}</p> : null}
         {status.launcher ? (
           <p style={{ fontSize: "12px", color: "var(--text-tertiary)", lineHeight: 1.5 }}>
             The launcher installs the release and restarts the gateway.
           </p>
         ) : (
           <p style={{ fontSize: "12px", color: "var(--text-secondary)", lineHeight: 1.5 }}>
-            This gateway was not started by the lianrouter launcher. Run{" "}
+            This gateway was not started by the lianrouter launcher and cannot install updates automatically. Run{" "}
             <code style={{ fontFamily: "var(--font-mono)" }}>lianrouter update</code> in the
             terminal.
           </p>

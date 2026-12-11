@@ -14,9 +14,13 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
+import { normalizeReleaseNotes } from "../../../cli/update/contracts";
+
 /** Header carrying the launcher's bearer token. */
 const CONTROL_TOKEN_HEADER = "x-lianrouter-control";
 const REQUEST_TIMEOUT_MS = 5_000;
+// The synchronous check includes a release fetch with a 10-second deadline.
+const CHECK_TIMEOUT_MS = 15_000;
 
 /** The port/token pair the launcher publishes. */
 export interface LauncherHandshake {
@@ -40,6 +44,7 @@ export interface LauncherSnapshot {
   readonly latest: string;
   readonly available: boolean;
   readonly notesUrl: string | null;
+  readonly releaseNotes?: string | null;
   readonly publishedAt: string | null;
 }
 
@@ -136,6 +141,7 @@ function readSnapshot(value: unknown): LauncherSnapshot | null {
     latest,
     available,
     notesUrl: typeof notesUrl === "string" ? notesUrl : null,
+    releaseNotes: normalizeReleaseNotes(record["releaseNotes"]),
     publishedAt: typeof publishedAt === "string" ? publishedAt : null,
   };
 }
@@ -225,7 +231,7 @@ export async function checkLauncherUpdate(
   try {
     response = await fetch(`http://127.0.0.1:${handshake.port}/update/check`, {
       method: "POST",
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      signal: AbortSignal.timeout(CHECK_TIMEOUT_MS),
       headers: { [CONTROL_TOKEN_HEADER]: handshake.token, accept: "application/json" },
     });
   } catch (error) {

@@ -74,6 +74,13 @@ lianrouter --help
 current machine and must work offline. `--port`, `--host`, `--no-open`, and
 `--background` cover the rest.
 
+The console sidebar has **Check for update** beside the running version. It
+reads GitHub Releases and changes to **Update** when a newer compatible build
+exists. Hover or focus Update to inspect release notes; click to confirm the
+launcher-managed installation. Start the gateway through this launcher to use
+automatic installation. A manually started gateway can check but cannot update
+itself.
+
 ## Where things live
 
 The gateway binary, `migrations/`, the console assets, the pid file, the log, and

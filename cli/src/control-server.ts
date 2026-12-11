@@ -38,6 +38,7 @@ export interface UpdateSnapshot {
   readonly available: boolean;
   /** Release notes for `latest`, when the feed carried a tag URL. */
   readonly notesUrl?: string;
+  readonly releaseNotes?: string | null;
   readonly publishedAt?: string;
 }
 

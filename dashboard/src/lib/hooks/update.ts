@@ -54,6 +54,7 @@ export function assertUpdateStatus(value: unknown): UpdateStatus {
     typeof status.running !== "boolean" ||
     !(status.latest === null || typeof status.latest === "string") ||
     !(status.notesUrl === null || typeof status.notesUrl === "string") ||
+    !(status.releaseNotes === undefined || status.releaseNotes === null || typeof status.releaseNotes === "string") ||
     !(status.publishedAt === null || typeof status.publishedAt === "string")
   ) {
     invalidPayload("Invalid update status payload");
@@ -82,22 +83,22 @@ export function useUpdateStatus(options: { poll?: boolean } = {}) {
 }
 
 /**
- * Asks the launcher to re-read the release feed now.
+ * Reads the latest GitHub release metadata, with or without a launcher.
  *
  * Separate from `useStartUpdate` because it is a read: it changes nothing on
- * disk, so a failure here must not read as "the install failed", and a success
- * must not read as "an install started". The dashboard's "Check again" button
- * drives this and then refetches the status query, because the launcher
- * publishes the snapshot it found and `GET /update` is what renders it.
+ * disk. Success refreshes the shared release snapshot, never starts an install.
+ * Installation remains a separate, launcher-only action.
  */
 export function useCheckUpdate() {
   const queryClient = useQueryClient();
   return useMutation<UpdateCheck, ApiErrorShape, void>({
     mutationFn: () => consoleRequest("/update/check", { method: "POST" }),
-    // Refetch on both outcomes: a check that failed leaves the launcher's
-    // previous snapshot in place, and that snapshot is still the newest truth
-    // the console has. Refetching also refreshes `running`, so a check that
-    // collided with an install shows the progress bar instead of the idle view.
+    onSuccess: (release) => {
+      queryClient.setQueryData<UpdateStatus>(queryKeys.update.status, (status) =>
+        status ? { ...status, ...release } : status,
+      );
+    },
+    // Refresh launcher availability and progress even when a check fails.
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.update.status });
     },

@@ -181,6 +181,7 @@ async function fixture(): Promise<{
   const release: RawRelease = {
     version: "2.1.0",
     notesUrl: "https://example.invalid/releases/2.1.0",
+    releaseNotes: "Fix update discovery without changing install safety.",
     publishedAt: "2026-01-01T00:00:00Z",
     assets: [{ name: HOST_ASSET, url, size: archive.byteLength, checksum }],
   };
@@ -198,6 +199,7 @@ describe("checkForUpdate", () => {
     expect(info.available).toBe(true);
     expect(info.assetName).toBe(HOST_ASSET);
     expect(info.checksum).toBe(release.assets[0]!.checksum!);
+    expect(info.releaseNotes).toBe(release.releaseNotes);
   });
 
   it("reports no update when the running version is current", async () => {
