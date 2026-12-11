@@ -70,8 +70,8 @@ resolveFn, agent })`:
 ## SSRF policy
 
 `ssrf.ts`: `resolveAllAddresses` (literal-IP short-circuit; 60 s / 64-entry DNS
-cache; IPv4-first happy-eyeballs with AAAA fallback; abort → 499, DNS failure
-→ 400), `isAddressAllowed` / `validateResolvedAddresses` /
+cache; OS resolver with IPv4-first ordering and all returned addresses checked;
+abort → 499, DNS failure → network 502), `isAddressAllowed` / `validateResolvedAddresses` /
 `resolveAndValidateOnce`. Blocked by default: `0/8`, `10/8`, `100.64/10`,
 `127/8`, `169.254/16`, `172.16/12`, `192.168/16`, multicast / reserved /
 test-net / NAT64 / 6to4-embedded, IPv6 unspecified/loopback/link-local/
