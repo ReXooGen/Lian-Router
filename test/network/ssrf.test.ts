@@ -1,4 +1,7 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
+import * as dns from "node:dns/promises";
+import type { LookupAddress, LookupAllOptions } from "node:dns";
+import { classifyUpstreamFailure } from "../../src/transport/failure-policy";
 import {
   isAddressAllowed,
   resolveAllAddresses,
@@ -30,6 +33,71 @@ describe("resolveAllAddresses abort semantics", () => {
       code: "transport_closed",
       status: 499,
     });
+  });
+});
+
+describe("OS DNS recovery", () => {
+  // Select the all-address overload used by the guard, not lookup's last overload.
+  const dnsAll = dns as unknown as {
+    lookup(hostname: string, options: LookupAllOptions): Promise<LookupAddress[]>;
+  };
+  test("an expired lookup uses the current network's addresses after sleep", async () => {
+    const lookup = spyOn(dnsAll, "lookup");
+    const clock = spyOn(Date, "now");
+    const signal = new AbortController().signal;
+    try {
+      clock.mockReturnValue(1_000);
+      lookup.mockResolvedValue([{ address: "8.8.8.8", family: 4 }]);
+      expect(await resolveAllAddresses("resume.example", signal)).toEqual(["8.8.8.8"]);
+      clock.mockReturnValue(121_000);
+      lookup.mockResolvedValue([{ address: "1.1.1.1", family: 4 }]);
+      expect(await resolveAllAddresses("resume.example", signal)).toEqual(["1.1.1.1"]);
+    } finally {
+      lookup.mockRestore();
+      clock.mockRestore();
+    }
+  });
+
+  test("a DNS outage is retryable network failure and does not poison recovery", async () => {
+    const lookup = spyOn(dnsAll, "lookup");
+    const signal = new AbortController().signal;
+    try {
+      lookup.mockRejectedValue(Object.assign(new Error("temporary DNS failure"), { code: "EAI_AGAIN" }));
+      const error = await resolveAllAddresses("recover.example", signal).catch((error) => error);
+      expect(error).toMatchObject({ code: "transport_unavailable", status: 502, origin: "network" });
+      expect(classifyUpstreamFailure(error)).toMatchObject({ retryable: true, mutatesAccount: false });
+      lookup.mockResolvedValue([{ address: "1.1.1.1", family: 4 }]);
+      expect(await resolveAllAddresses("recover.example", signal)).toEqual(["1.1.1.1"]);
+    } finally {
+      lookup.mockRestore();
+    }
+  });
+
+  test("OS answers cannot hide a private IPv6 address behind a public IPv4", async () => {
+    const lookup = spyOn(dnsAll, "lookup").mockResolvedValue([
+      { address: "8.8.8.8", family: 4 },
+      { address: "::1", family: 6 },
+    ]);
+    try {
+      await expect(resolveAndValidateOnce("mixed.example", {}, new AbortController().signal))
+        .rejects.toMatchObject({ code: "invalid_request", status: 400 });
+    } finally {
+      lookup.mockRestore();
+    }
+  });
+
+  test("abort during OS lookup returns 499 without waiting for DNS", async () => {
+    const pending = Promise.withResolvers<LookupAddress[]>();
+    const lookup = spyOn(dnsAll, "lookup").mockReturnValue(pending.promise);
+    const controller = new AbortController();
+    try {
+      const result = resolveAllAddresses("cancel.example", controller.signal);
+      controller.abort();
+      await expect(result).rejects.toMatchObject({ code: "transport_closed", status: 499 });
+    } finally {
+      pending.resolve([{ address: "8.8.8.8", family: 4 }]);
+      lookup.mockRestore();
+    }
   });
 });
 

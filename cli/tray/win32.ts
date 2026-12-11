@@ -418,8 +418,10 @@ export function createDibSection(width: number, height: number, bitsPerPixel: 32
   }
   if (bitmap === undefined) throw new Error("CreateDIBSection failed");
 
+  // bun:ffi addresses are numbers; a bigint can become a TypeError value
+  // instead of a pixel view. Windows user-space addresses fit exactly in Number.
   const address = new DataView(out.buffer, out.byteOffset, out.byteLength).getBigUint64(0, true);
-  return { bitmap, pixels: toBuffer(address, 0, rowBytes * height), width, height };
+  return { bitmap, pixels: toBuffer(Number(address), 0, rowBytes * height), width, height };
 }
 
 /**

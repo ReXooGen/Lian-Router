@@ -204,24 +204,17 @@ export function createValidatedFetch(options: ValidatedFetchOptions = {}): Valid
         // proxy-resolved DNS rather than the local system resolver.
         metrics.lianrouter_proxy_dial_dns_fallback_total.inc();
       }
-      try {
-        if (!poolDialsTarget) {
-          const addresses = await resolveFn(url.hostname, signal);
-          validateResolvedAddresses(addresses, policy);
-          resolvedAddress = addresses[0];
-        }
-        if (relayEndpoint) {
-          const relayAddresses = await resolveFn(relayEndpoint.hostname, signal);
-          validateResolvedAddresses(relayAddresses, policy);
-          relayResolvedAddress = relayAddresses[0];
-          if (!relayResolvedAddress)
-            throw new TypeError(`no validated address for ${relayEndpoint.hostname}`);
-        }
-      } catch (error) {
-        // A pool/relay-owned dial still needs its egress host locally; only
-        // the advisory target lookup may degrade.
-        if (relayEndpoint && !relayResolvedAddress) throw error;
-        if (!poolDialsTarget) throw new TypeError(`no validated address for ${url.hostname}`);
+      if (!poolDialsTarget) {
+        const addresses = await resolveFn(url.hostname, signal);
+        validateResolvedAddresses(addresses, policy);
+        resolvedAddress = addresses[0];
+      }
+      if (relayEndpoint) {
+        const relayAddresses = await resolveFn(relayEndpoint.hostname, signal);
+        validateResolvedAddresses(relayAddresses, policy);
+        relayResolvedAddress = relayAddresses[0];
+        if (!relayResolvedAddress)
+          throw new TypeError(`no validated address for ${relayEndpoint.hostname}`);
       }
       if (!poolDialsTarget && !resolvedAddress)
         throw new TypeError(`no validated address for ${url.hostname}`);

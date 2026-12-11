@@ -1,5 +1,6 @@
 // SSRF guard: DNS resolution allowlists and destination validation for outbound fetch.
-import { resolve4, resolve6 } from "node:dns/promises";
+import { lookup } from "node:dns/promises";
+import type { LookupAddress } from "node:dns";
 import { isIP } from "node:net";
 import { GatewayError } from "../transport/gateway-error";
 import type { SsrfPolicy } from "../config";
@@ -167,27 +168,28 @@ export async function resolveAllAddresses(
   const cached = dnsCache.get(hostname);
   if (cached && Date.now() - cached.at < DNS_CACHE_TTL_MS) return cached.addrs;
   try {
-    // Happy-eyeballs style: block only on the IPv4 (A) lookup. Some edge
-    // resolvers silently drop AAAA queries, so `resolve6` can stall for the
-    // full 2-5s resolver timeout — which `Promise.allSettled` would force
-    // every cache miss to pay. Fall back to AAAA only for IPv6-only hosts.
-    const v4 = await resolve4(hostname).catch(() => [] as string[]);
-    if (v4.length > 0) {
-      cacheDnsResult(hostname, [...new Set(v4)], Date.now());
-      return v4;
+    // Consult the OS on each cache miss: a process-local DNS resolver can
+    // retain unreachable nameservers after sleep, DHCP renewal, or VPN changes.
+    const { promise, resolve, reject } = Promise.withResolvers<LookupAddress[]>();
+    const onAbort = (): void => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+    try {
+      void lookup(hostname, { all: true, order: "ipv4first" }).then(resolve, reject);
+      const records = await promise;
+      if (signal.aborted) throw signal.reason;
+      const addresses = [...new Set(records.map(({ address }) => address))];
+      if (addresses.length === 0) throw new Error("no DNS answers");
+      cacheDnsResult(hostname, addresses, Date.now());
+      return addresses;
+    } finally {
+      signal.removeEventListener("abort", onAbort);
     }
-    const v6 = await resolve6(hostname).catch(() => [] as string[]);
-    const addresses = [...new Set(v6)];
-    if (addresses.length === 0) throw new Error("no DNS answers");
-    cacheDnsResult(hostname, addresses, Date.now());
-    return addresses;
   } catch (error) {
-    // A deadline/abort surfaces as 499 (client cancelled), never 400 — the
-    // same contract the dispatch layer uses for a timed-out upstream dial.
+    // Cancellation is not a network failure; DNS outages are not bad requests.
     if (signal.aborted) throw new GatewayError("transport_closed", 499, "request was cancelled");
-    throw new GatewayError("invalid_request", 400, "upstream DNS resolution failed", {
+    throw new GatewayError("transport_unavailable", 502, "upstream DNS resolution failed", {
       cause: String(error),
-    });
+    }, "network");
   }
 }
 

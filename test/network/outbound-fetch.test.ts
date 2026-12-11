@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import { createValidatedFetch } from "../../src/network/outbound-fetch";
 import { createHttpProxyAgent, ProxyConnectError } from "../../src/network/pool/agent";
 import { metrics } from "../../src/observability/metrics";
+import { GatewayError } from "../../src/transport/gateway-error";
 
 const servers: http.Server[] = [];
 
@@ -77,6 +78,18 @@ describe("createValidatedFetch transport selection", () => {
     expect(connections).toBe(2);
   });
 
+
+  test("direct DNS failures preserve their network classification", async () => {
+    const error = new GatewayError("transport_unavailable", 502, "DNS unavailable", {}, "network");
+    const fetchFn = createValidatedFetch({ resolveFn: async () => { throw error; } });
+    await expect(fetchFn("https://unreachable.invalid/")).rejects.toBe(error);
+  });
+
+  test("direct SSRF rejection stays an invalid request", async () => {
+    const fetchFn = createValidatedFetch({ resolveFn: resolveLoopback });
+    await expect(fetchFn("http://private.invalid/"))
+      .rejects.toMatchObject({ code: "invalid_request", status: 400 });
+  });
 
   test("pool-bound dial still egresses when local target DNS fails (broken VPN resolver)", async () => {
     // A minimal CONNECT proxy: tunnels the caller's stream verbatim to the
