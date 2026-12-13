@@ -1,4 +1,5 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { OpenAICompatibleAdapter } from "../../../src/providers/compatible-adapter";
 import { createDefaultProviderRegistry } from "../../../src/providers/default-registry";
 import { _resetOmpAgentVersion, getOmpAgentVersion } from "../../../src/providers/operations/client-versions";
 import {
@@ -6,10 +7,15 @@ import {
   ompIdentityHeaders,
 } from "../../../src/providers/operations/custom-cli-headers";
 import type {
+  ProviderAdapter,
   ProviderDispatchContext,
   ProviderDispatchTarget,
 } from "../../../src/providers/provider-registry";
-import type { CanonicalRequest } from "../../../src/transport/canonical-model";
+import type { CanonicalEvent, CanonicalRequest } from "../../../src/transport/canonical-model";
+import { createDispatchStreamEncoder } from "../../../src/transport/dispatch/stream-bridge";
+import { chatAdapter } from "../../../src/transport/surface/chat/adapter";
+import { responsesAdapter } from "../../../src/transport/surface/responses/adapter";
+import { withTurnCapFold } from "../../../src/transport/translation/turn-cap-fold";
 
 /**
  * The vendor gates on client identity: a request carrying only
@@ -155,5 +161,154 @@ describe("xingchi probe carries an accepted client identity", () => {
     expect(sent["x-agent"]).toBeUndefined();
     expect(sent["user-agent"] ?? "").not.toContain("omp/");
     expect(sent["authorization"]).toBe("Bearer sk-openai");
+  });
+});
+
+describe("Xingchi Astra upstream transport", () => {
+  beforeEach(() => _resetOmpAgentVersion("19.1.1"));
+  afterEach(() => _resetOmpAgentVersion(null));
+
+  const registry = createDefaultProviderRegistry();
+  const upstream = [
+    'data: {"type":"response.created","response":{"id":"resp_test"}}',
+    'data: {"type":"response.output_text.delta","delta":"synthetic"}',
+    'data: {"type":"response.output_item.added","item":{"type":"function_call","id":"call_1","call_id":"call_1","name":"tool_0"}}',
+    'data: {"type":"response.function_call_arguments.delta","item_id":"call_1","delta":"{}"}',
+    'data: {"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":12,"output_tokens":6,"total_tokens":18}}}',
+    "data: [DONE]",
+    "",
+  ].join("\n\n");
+
+  async function capture(
+    request: CanonicalRequest,
+    wire: ProviderDispatchTarget["wire_family"],
+    path: string,
+    adapter?: ProviderAdapter,
+  ) {
+    const provider = adapter ?? await registry.resolve("xingchi");
+    if (!provider) throw new Error("Xingchi adapter missing");
+    const target: ProviderDispatchTarget = Object.freeze({
+      provider_id: provider.provider_id, model_id: request.model, wire_family: wire,
+      endpoint_path: path, capabilities: {},
+    });
+    const sent: { url: string; body: Record<string, unknown> }[] = [];
+    const events: CanonicalEvent[] = [];
+    const context: ProviderDispatchContext = {
+      credential: { provider_id: target.provider_id, credential_kind: "none" },
+      deadline: Date.now() + 5_000,
+      abort_signal: new AbortController().signal,
+      outbound_fetch: async (url, init) => {
+        sent.push({ url: String(url), body: JSON.parse(String(init?.body)) });
+        if (String(url).endsWith("/messages")) {
+          return Response.json({ type: "message", content: [{ type: "text", text: "ok" }], stop_reason: "end_turn" });
+        }
+        return String(url).endsWith("/responses")
+          ? new Response(upstream, { headers: { "content-type": "text/event-stream" } })
+          : sseResponse();
+      },
+    };
+    for await (const event of provider.dispatch(Object.freeze(request), target, context)) events.push(event);
+    expect(sent).toHaveLength(1);
+    return { ...sent[0]!, events };
+  }
+
+  for (const [surface, model, path] of [
+    ["chat", "gpt-6.3-astra", "/v1/chat/completions"],
+    ["responses", "gpt-6-astra", "/responses"],
+    ["responses", "gpt-6.3-astra", "/v1/responses"],
+  ] as const) {
+    for (const stream of [false, true]) {
+      test(`${model} preserves ${surface} ${stream ? "SSE" : "JSON"} over streaming Responses`, async () => {
+        const request: CanonicalRequest = {
+          ...chatRequest(model), source_surface: surface, stream,
+          reasoning: { effort: "high" },
+          generation_controls: {
+            max_output_tokens: 64_000,
+            "extension:include_usage": true,
+            ...(surface === "responses" ? { "extension:responses.stream_options": { include_usage: true } } : {}),
+          },
+          tools: Array.from({ length: 10 }, (_, i) => ({
+            name: `tool_${i}`, jsonSchema: { type: "object", properties: {} },
+          })),
+        };
+        const { url, body, events } = await capture(request, surface, path);
+        expect(url).toBe("https://api.xingchiapi.com/v1/responses");
+        expect(body).toMatchObject({ model, stream: true, max_output_tokens: 64_000, reasoning: { effort: "high" } });
+        expect(body).not.toHaveProperty("stream_options");
+        expect(body.tools).toHaveLength(10);
+        expect(events).toContainEqual(expect.objectContaining({ type: "tool_call_delta", call_id: "call_1", arguments_delta: "{}" }));
+        expect(events.find((event) => event.type === "terminal")?.usage).toMatchObject({ input_tokens: 12, output_tokens: 6 });
+        expect(request.stream).toBe(stream);
+        const decoder = new TextDecoder();
+        if (request.stream) {
+          const encoder = createDispatchStreamEncoder(request.source_surface, { include_usage: true });
+          const frames = [...events.flatMap((event) => encoder.push(event)), ...encoder.finish()];
+          const sse = frames.map((frame) => decoder.decode(frame)).join("");
+          expect(sse).toContain(surface === "chat" ? "data: [DONE]" : "event: response.completed");
+          expect(sse).toContain("synthetic");
+          expect(sse).toContain("call_1");
+          expect(sse).toContain(surface === "chat" ? '"completion_tokens":6' : '"output_tokens":6');
+        } else {
+          const output = surface === "chat" ? chatAdapter.encode(events) : responsesAdapter.encodeOutput(events);
+          expect(output.content_type).toBe("application/json");
+          const json = decoder.decode(output.bytes);
+          expect(JSON.parse(json).usage).toMatchObject(surface === "chat" ? { completion_tokens: 6 } : { output_tokens: 6 });
+          expect(json).toContain("synthetic");
+          expect(json).toContain("call_1");
+        }
+      });
+    }
+  }
+
+  test("the proxy's existing turn fold survives Chat to Responses conversion", async () => {
+    const request = chatAdapter.parse({
+      model: "gpt-6-astra",
+      messages: [
+        ...Array.from({ length: 100 }, (_, i) => [
+          { role: "user", content: `prompt ${i}` }, { role: "assistant", content: `answer ${i}` },
+        ]).flat(),
+        { role: "user", content: "final" },
+      ],
+    });
+    const { body } = await capture(withTurnCapFold(request, "xingchi"), "chat", "/v1/chat/completions");
+    const input = body.input as { role: string }[];
+    expect(input.filter((item) => item.role === "assistant")).toHaveLength(99);
+    expect(JSON.stringify(input)).toContain("answer 0");
+    expect(JSON.stringify(input)).toContain("answer 99");
+  });
+
+  test("sibling and lookalike models retain non-stream Chat", async () => {
+    for (const model of ["gpt-6.1-sol", "gpt-6-astra-preview", "gpt-6.3-astra-extra"]) {
+      const { url, body } = await capture({ ...chatRequest(model), stream: false }, "chat", "/v1/chat/completions");
+      expect(url).toBe("https://api.xingchiapi.com/v1/chat/completions");
+      expect(body.stream).toBe(false);
+    }
+  });
+
+  test("Messages targets stay on Messages", async () => {
+    const request = { ...chatRequest("gpt-6-astra"), stream: false, generation_controls: { max_tokens: 64 } };
+    const { url, body } = await capture(request, "messages", "/v1/messages");
+    expect(url).toBe("https://api.xingchiapi.com/v1/messages");
+    expect(body.stream).not.toBe(true);
+  });
+
+  test("a Chat-only Xingchi adapter never upgrades to an unsupported wire", async () => {
+    const adapter = new OpenAICompatibleAdapter({
+      provider_id: "xingchi", base_url: "https://example.invalid", authentication_header_shape: "authorization_bearer",
+      supported_wire_families: ["chat"],
+    });
+    const request = { ...chatRequest("gpt-6-astra"), stream: false };
+    const { url, body } = await capture(request, "chat", "/v1/chat/completions", adapter);
+    expect(url).toBe("https://example.invalid/v1/chat/completions");
+    expect(body.stream).toBe(false);
+  });
+
+  test("another adapter keeps its Responses usage opt-in for the same model", async () => {
+    const adapter = new OpenAICompatibleAdapter({
+      provider_id: "openai", base_url: "https://example.invalid", authentication_header_shape: "authorization_bearer",
+      supported_wire_families: ["chat", "responses"],
+    });
+    const { body } = await capture(chatRequest("gpt-6-astra"), "responses", "/v1/responses", adapter);
+    expect(body.stream_options).toEqual({ include_usage: true });
   });
 });

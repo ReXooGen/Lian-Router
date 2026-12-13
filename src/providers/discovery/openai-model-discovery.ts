@@ -3,9 +3,11 @@ import { isRecord } from "../../protocol/primitives";
 import {
   boundedUpstreamArray,
   boundedUpstreamNumber,
+  providerBaseUrl,
   sanitizeUpstreamLabel,
 } from "../provider-metadata";
 import { modelsDevCatalog } from "./models-dev-catalog";
+import { FREEPI_FLASH } from "./freepi-metadata";
 import { isResponsesNativeModelId } from "../model-definition";
 interface FetchModelsOptions {
   readonly baseUrl: string;
@@ -32,17 +34,45 @@ interface OpenAICompatibleMetadataFallback {
   readonly webSearch: boolean;
 }
 
-// Exact official model specification, checked 2026-12-04:
+// Exact official model specifications, checked 2026-12-13:
 // https://developers.openai.com/api/docs/models/gpt-6-astra
+// https://developers.openai.com/api/docs/models/gpt-6.3-astra
 // Model support only; Xingchi tool transport has not been verified by inference.
-const XINGCHI_ASTRA_METADATA: OpenAICompatibleMetadataFallback = {
-  contextLimit: 1_050_000,
-  outputLimit: 128_000,
-  modalities: { input: ["text", "image"], output: ["text"] },
-  reasoning: true,
-  toolCall: true,
-  webSearch: true,
+//
+// Keyed by exact id, never by prefix: `gpt-6.3-astra-healthcare` and other
+// variants keep their own catalog row. The vendor `/v1/models` response carries
+// the bare id and nothing else, so without this baseline the row lands on the
+// fabricated 200K/64K default with every capability flag off.
+const XINGCHI_ASTRA_METADATA: Readonly<Record<string, OpenAICompatibleMetadataFallback>> = {
+  "gpt-6-astra": {
+    contextLimit: 1_050_000,
+    outputLimit: 128_000,
+    modalities: { input: ["text", "image"], output: ["text"] },
+    reasoning: true,
+    toolCall: true,
+    webSearch: true,
+  },
+  "gpt-6.3-astra": {
+    contextLimit: 1_050_000,
+    outputLimit: 128_000,
+    modalities: { input: ["text", "image"], output: ["text"] },
+    reasoning: true,
+    toolCall: true,
+    webSearch: true,
+  },
 };
+
+/** Exact-id Xingchi Astra baseline, or `undefined` for every other id. */
+function xingchiAstraBaseline(providerId: string | undefined, id: string): OpenAICompatibleMetadataFallback | undefined {
+  if (providerId !== "xingchi") return undefined;
+  return Object.hasOwn(XINGCHI_ASTRA_METADATA, id) ? XINGCHI_ASTRA_METADATA[id] : undefined;
+}
+
+// An id-only roster row inherits the documented serving. The baseline path
+// below, unlike ordinary catalog enrichment, respects explicit false flags.
+function freepiBaseline(providerId: string | undefined, id: string): OpenAICompatibleMetadataFallback | undefined {
+  return providerId === "freepi" && id === FREEPI_FLASH.id ? FREEPI_FLASH : undefined;
+}
 
 /**
  * Tolerant OpenAI-compatible `/models` fetcher — provider-specific
@@ -53,7 +83,13 @@ export async function fetchOpenAICompatibleModels(
   options: FetchModelsOptions,
 ): Promise<readonly ModelDefinition[] | null> {
   const fetcher = options.fetcher ?? fetch;
-  const url = `${options.baseUrl.replace(/\/+$/, "")}/models`;
+  let base = options.baseUrl.replace(/\/+$/, "");
+  if (options.providerId === "freepi") {
+    const origin = providerBaseUrl("freepi");
+    if (base !== origin && base !== `${origin}/v1`) return null;
+    base = `${origin}/v1`;
+  }
+  const url = `${base}/models`;
   const timeoutSignal = AbortSignal.timeout(10_000);
   const signal = options.signal === undefined ? timeoutSignal : AbortSignal.any([options.signal, timeoutSignal]);
   try {
@@ -73,7 +109,7 @@ export async function fetchOpenAICompatibleModels(
       const id = sanitizeUpstreamLabel(entry.id);
       if (id === undefined) continue;
       const metadataPolicy = options.metadataFallback?.(id) ??
-        (options.providerId === "xingchi" && id === "gpt-6-astra" ? XINGCHI_ASTRA_METADATA : "catalog");
+        (xingchiAstraBaseline(options.providerId, id) ?? freepiBaseline(options.providerId, id) ?? "catalog");
       const baseline = typeof metadataPolicy === "object" ? metadataPolicy : undefined;
       const upstreamOnly = metadataPolicy === "none";
       const fallback = baseline ?? (upstreamOnly ? undefined : modelsDevCatalog.resolve(options.providerId ?? "", id));

@@ -585,6 +585,11 @@ surface (`fetchProviderQuota`) plus caching and refresh orchestration. The page 
 read**: the `quota-refresh-sweep` task (implemented in `src/workers/quota-refresh-worker.ts`) keeps
 cold in the background, and only a genuinely cold single-account read waits on upstream.
 
+`GET /quota/freepi-catalog` requires tenant `dashboard:read` access and returns the bundled
+catalog grouped by vendor category with approximate relative credit rates. The `served` flag
+identifies the first-run bundled default only. It does not report discovery or account health.
+This read uses no vendor account data or remote requests.
+
 The route factory is split by authorisation, because that is the seam the routes already had:
 `account-quota.ts` is the composition entry (`createAccountQuotaRoutes`), `account-quota-tenant.ts`
 holds the tenant-scoped group (`requireTenantScope` — the caller's own accounts),

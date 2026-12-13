@@ -13,6 +13,7 @@ import {
   Search,
   Trash2,
 } from "lucide-react";
+import { FREEPI_API_URL } from "./freepi-links";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { consoleRequest } from "../../lib/api";
@@ -220,6 +221,16 @@ function accountDetail(account: ProviderAccountResponse): string {
       : "No credential";
 }
 
+function KeyControls({ compact, children }: { compact: boolean; children: ReactNode }): ReactNode {
+  if (!compact) return children;
+  return (
+    <details className="fp-key-controls">
+      <summary><ChevronRight size={12} aria-hidden="true" />Key controls</summary>
+      {children}
+    </details>
+  );
+}
+
 function AccountRow({
   providerId,
   account,
@@ -360,6 +371,18 @@ function AccountRow({
     });
   };
 
+  const deleteButton = (
+    <Button
+      size="icon"
+      variant="danger"
+      icon={<Trash2 size={12} />}
+      label="Delete"
+      aria-label={`Delete ${label}`}
+      onClick={() => onDelete(account)}
+      title="Delete account"
+    />
+  );
+
   return (
     <>
       <div
@@ -432,96 +455,98 @@ function AccountRow({
             <AccountStatusBadge account={account} />
             <span className="account-row-detail">{accountDetail(account)}</span>
           </div>
-          <div
-            className="account-row-detail"
-            aria-label={`Usage for ${label}`}
-            style={{ display: "flex", flexWrap: "wrap", gap: "4px 12px" }}
-          >
-            <span>
-              Today: {account.usageToday.totalTokens.toLocaleString()} tokens ·{" "}
-              {account.usageToday.requests.toLocaleString()} requests
-            </span>
-            <span title="Lifetime totals are backfilled from telemetry still retained when tracking starts; new totals survive telemetry cleanup.">
-              All time: {account.usageAllTime.totalTokens.toLocaleString()} tokens ·{" "}
-              {account.usageAllTime.requests.toLocaleString()} requests
-            </span>
-          </div>
-          <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "6px", marginTop: "6px" }}>
-            <label
-              htmlFor={`max-inflight-${account.id}`}
-              style={{ fontSize: "11px", color: "var(--text-muted)", whiteSpace: "nowrap", flexShrink: 0 }}
+          <KeyControls compact={providerId === "freepi" && account.credentialKind === "api_key"}>
+            <div
+              className="account-row-detail"
+              aria-label={`Usage for ${label}`}
+              style={{ display: "flex", flexWrap: "wrap", gap: "4px 12px" }}
             >
-              Max inflight
-            </label>
-            <Input
-              id={`max-inflight-${account.id}`}
-              type="number"
-              min="1"
-              step="1"
-              value={draftMaxInflight}
-              placeholder="Inherit"
-              onChange={(event) => setDraftMaxInflight(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") saveMaxInflight();
-              }}
-              aria-label={`Max inflight for ${label}`}
-              style={{ width: "72px", padding: "4px 7px", minHeight: "28px" }}
-            />
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={saveMaxInflight}
-              disabled={update.isPending}
-            >
-              Save
-            </Button>
-          </div>
-          <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "6px", marginTop: "6px" }}>
-            <label
-              htmlFor={`proxy-pool-${account.id}`}
-              style={{ fontSize: "11px", color: "var(--text-muted)", whiteSpace: "nowrap", flexShrink: 0 }}
-            >
-              Egress
-            </label>
-            <Select
-              id={`proxy-pool-${account.id}`}
-              size="sm"
-              aria-label={`Egress for ${label}`}
-              value={accountEgressValue(account)}
-              disabled={update.isPending}
-              onValueChange={(value) =>
-                update.mutate(
-                  {
-                    providerId,
-                    accountId: account.id,
-                    request: accountEgressPatch(value),
-                  },
-                  {
-                    onSuccess: () =>
-                      toast.success(
-                        value === GROUP_EGRESS
-                          ? "Using the provider pool group"
-                          : value === DIRECT_EGRESS
-                            ? "Egress set to direct"
-                            : "Proxy pool updated",
-                        label,
-                      ),
-                    onError: (err) =>
-                      toast.error(
-                        "Update failed",
-                        getErrorMessage(err, "Unable to update egress"),
-                      ),
-                  },
-                )
-              }
-              options={[
-                { value: GROUP_EGRESS, label: "Provider pool group" },
-                { value: DIRECT_EGRESS, label: "Direct (no proxy)" },
-                ...pools.map((pool) => ({ value: pool.id, label: pool.label })),
-              ]}
-              style={{ minWidth: "190px" }}
-            />
-          </div>
+              <span>
+                Today: {account.usageToday.totalTokens.toLocaleString()} tokens ·{" "}
+                {account.usageToday.requests.toLocaleString()} requests
+              </span>
+              <span title="Lifetime totals are backfilled from telemetry still retained when tracking starts; new totals survive telemetry cleanup.">
+                All time: {account.usageAllTime.totalTokens.toLocaleString()} tokens ·{" "}
+                {account.usageAllTime.requests.toLocaleString()} requests
+              </span>
+            </div>
+            <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "6px", marginTop: "6px" }}>
+              <label
+                htmlFor={`max-inflight-${account.id}`}
+                style={{ fontSize: "11px", color: "var(--text-muted)", whiteSpace: "nowrap", flexShrink: 0 }}
+              >
+                Max inflight
+              </label>
+              <Input
+                id={`max-inflight-${account.id}`}
+                type="number"
+                min="1"
+                step="1"
+                value={draftMaxInflight}
+                placeholder="Inherit"
+                onChange={(event) => setDraftMaxInflight(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") saveMaxInflight();
+                }}
+                aria-label={`Max inflight for ${label}`}
+                style={{ width: "72px", padding: "4px 7px", minHeight: "28px" }}
+              />
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={saveMaxInflight}
+                disabled={update.isPending}
+              >
+                Save
+              </Button>
+            </div>
+            <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "6px", marginTop: "6px" }}>
+              <label
+                htmlFor={`proxy-pool-${account.id}`}
+                style={{ fontSize: "11px", color: "var(--text-muted)", whiteSpace: "nowrap", flexShrink: 0 }}
+              >
+                Egress
+              </label>
+              <Select
+                id={`proxy-pool-${account.id}`}
+                size="sm"
+                aria-label={`Egress for ${label}`}
+                value={accountEgressValue(account)}
+                disabled={update.isPending}
+                onValueChange={(value) =>
+                  update.mutate(
+                    {
+                      providerId,
+                      accountId: account.id,
+                      request: accountEgressPatch(value),
+                    },
+                    {
+                      onSuccess: () =>
+                        toast.success(
+                          value === GROUP_EGRESS
+                            ? "Using the provider pool group"
+                            : value === DIRECT_EGRESS
+                              ? "Egress set to direct"
+                              : "Proxy pool updated",
+                          label,
+                        ),
+                      onError: (err) =>
+                        toast.error(
+                          "Update failed",
+                          getErrorMessage(err, "Unable to update egress"),
+                        ),
+                    },
+                  )
+                }
+                options={[
+                  { value: GROUP_EGRESS, label: "Provider pool group" },
+                  { value: DIRECT_EGRESS, label: "Direct (no proxy)" },
+                  ...pools.map((pool) => ({ value: pool.id, label: pool.label })),
+                ]}
+                style={{ minWidth: "190px" }}
+              />
+            </div>
+          </KeyControls>
         </div>
 
         <div className="account-row-actions">
@@ -608,15 +633,13 @@ function AccountRow({
               }
             />
           ) : null}
-          <Button
-            size="icon"
-            variant="danger"
-            icon={<Trash2 size={12} />}
-            label="Delete"
-            aria-label={`Delete ${label}`}
-            onClick={() => onDelete(account)}
-            title="Delete account"
-          />
+          {providerId === "freepi" && account.credentialKind === "api_key" ? (
+            <span className="fp-key-actions">
+              <a className="btn btn-secondary btn-sm" href={FREEPI_API_URL} target="_blank" rel="noopener noreferrer"
+                title="View your keys on Freepi (opens in a new tab)">Show API key</a>
+              {deleteButton}
+            </span>
+          ) : deleteButton}
         </div>
       </div>
       {showHistory && (
@@ -711,6 +734,7 @@ export function AccountsList({
   // Only xingchi accounts carry a vendor dashboard session behind them; every
   // other provider's credential is already the whole story.
   const isXingchi = providerId.trim().toLowerCase() === "xingchi";
+  const singleFreepiKey = providerId === "freepi" && accounts.length === 1;
   const models = useMemo<readonly AccountProbeModel[]>(
     () => modelsQuery.data ?? [],
     [modelsQuery.data],
@@ -858,7 +882,7 @@ export function AccountsList({
 
   return (
     <Stack gap="8px">
-      <div className="account-toolbar">
+      <div className="account-toolbar" style={singleFreepiKey ? { display: "none" } : undefined}>
         {accounts.length > ACCOUNTS_SEARCH_THRESHOLD ? (
           <div style={{ position: "relative", flex: "1 1 200px", minWidth: "160px" }}>
             <Search
@@ -985,7 +1009,7 @@ export function AccountsList({
       </div>
       <div
         style={{
-          display: "flex",
+          display: singleFreepiKey ? "none" : "flex",
           alignItems: "center",
           justifyContent: "space-between",
           flexWrap: "wrap",

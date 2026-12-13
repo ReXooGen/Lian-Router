@@ -58,6 +58,19 @@ Unknown protected paths redirect to `/`. Session transitions clear the shared
 query cache and navigate to `/login` or `/banned` rather than rendering stale
 tenant data.
 
+Freepi groups local API keys by tenant and account email. Keys without an email stay
+separate. Registration and login open the referral page. Import Existing Keys opens the
+manual Add Account form; Show API key opens the vendor's portal, never a local secret.
+API keys authenticate model requests, not a vendor dashboard session. The usage card
+sums gateway counters for visible keys in each group. Manual allowance snapshots accept
+credits left or used today plus the daily cap; only remaining credits, cap and save time
+are stored in this browser. Missing snapshots are unknown, not zero.
+
+The four Freepi catalog filters show one group at a time, starting with Free, no daily
+limit. Rates are estimates, not routing entries. Registration badges reflect saved model
+rows (including disabled wires), not the advertised list or a live inference probe.
+Copy CLI copies a command only; it does not run a CLI or create a gateway route.
+
 The Overview API Credentials panel uses one Create/Edit form with identity,
 model access, usage limits/egress, and advanced scopes/share notes. Share-template
 account access can be unrestricted or restricted to saved leaf credentials;

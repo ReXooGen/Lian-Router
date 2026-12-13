@@ -1422,7 +1422,10 @@ export class ProviderProbingService {
         discovered,
         resolve: (modelId) => resolveDiscoveredWire(modelId, ctx, undefined, this.defaultEndpoints),
         endpointOverrides: ctx.endpointPathsByWireFamily,
-        baseUrl: providerId === "xingchi" ? new URL(XINGCHI_API_BASE_URL).origin : effectiveBaseUrl,
+        // Freepi accepts a versioned discovery base but dispatches from the
+        // bare origin. Don't strip /v1 from persisted endpoints in that case.
+        baseUrl: providerId === "freepi" ? providerBaseUrl("freepi")
+          : providerId === "xingchi" ? new URL(XINGCHI_API_BASE_URL).origin : effectiveBaseUrl,
         supportedWireFamilies: undefined,
         replaceMode,
       };

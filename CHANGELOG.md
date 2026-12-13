@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Freepi now shows account health and traffic, manual local allowance snapshots,
+  and a grouped catalog with copyable CLI commands. Account sign-in and key
+  viewing stay on Freepi.
+
+- Keep the sidebar brand header compact: align the fixed-size logo with the
+  name and version/update row. Show successful check details in the button
+  tooltip and announce explicit checks without persistent multiline status.
+
 ## 2.4.33
 
 ### Sidebar update check and release notes

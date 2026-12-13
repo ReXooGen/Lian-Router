@@ -1,6 +1,6 @@
 {
   "source": "omp model cache int field; canonical maker entries plus unanimous exact-model cache matches",
-  "capturedAt": "2026-12-10",
+  "capturedAt": "2026-12-13",
   "scores": {
     "minimax-m2.5":22.8,
     "gpt-oss-20b":9,
@@ -73,7 +73,7 @@
     "gpt-4":6.7,"gpt-4-turbo":7,"gpt-4.1":12.7,"gpt-4.1-mini":10.2,"gpt-4.1-nano":7.8,"gpt-4o":8.4,"gpt-4o-2024-05-13":7.3,"gpt-4o-2024-08-06":7.7,"gpt-4o-mini":6.7,
     "gpt-5":23,"gpt-5-codex":37,"gpt-5-mini":16.8,"gpt-5-nano":13,"gpt-5.1":24.7,"gpt-5.1-codex":35.6,"gpt-5.1-codex-mini":31.3,"gpt-5.2":30.4,"gpt-5.2-codex":41.2,"gpt-5.3-codex":32.5,"gpt-5.4":39,"gpt-5.4-mini":24.1,"gpt-5.4-nano":20.7,"gpt-5.5":38.4,
     "gpt-5.6-luna":23.8,"gpt-5.6-luna-pro":23.8,"gpt-5.6-sol":47,"gpt-5.6-sol-pro":47,"gpt-5.6-terra":32.2,"gpt-5.6-terra-pro":32.3,
-    "gpt-6-astra":56.9,"gpt-6-luna":27.9,"gpt-6-sol":44.1,"gpt-6.1-sol":54.7,"gpt-6.1-terra":51.4,"gpt-6.2-astra":62.2,"gpt-6.2-sol":57.3,
+    "gpt-6-astra":56.9,"gpt-6-luna":27.9,"gpt-6-sol":44.1,"gpt-6.1-sol":54.7,"gpt-6.1-terra":51.4,"gpt-6.2-astra":62.2,"gpt-6.2-sol":57.3,"gpt-6.3-astra":64,
     "o1":15.2,"o1-pro":12.4,"o3":20.2,"o3-mini":12.5,"o3-pro":21.9,"o4-mini":16.7,
     "grok-4.20-0309-non-reasoning":25.2,"grok-4.20-0309-reasoning":25.2,"grok-4.3":24.9,"grok-4.5":38.8,"grok-4.6":31,"grok-4.7":35.4,
     "mimo-v2-flash":16,"mimo-v2-omni":23.9,"mimo-v2-pro":28.6,"mimo-v2.5-pro":26,"mimo-v2.6-flash":26.8,"mimo-v2.6-pro":29.9,

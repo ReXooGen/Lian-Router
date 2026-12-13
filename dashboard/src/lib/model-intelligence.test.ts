@@ -4,6 +4,7 @@ import { modelIntelligence } from "./model-intelligence";
 describe("model intelligence identity", () => {
   test("resolves bare and maker-qualified exact models", () => {
     expect(modelIntelligence("gpt-6-astra")).toBe(56.9);
+    expect(modelIntelligence("gpt-6.3-astra")).toBe(64);
     expect(modelIntelligence(" OpenAI/GPT-6.1-Sol ")).toBe(54.7);
     expect(modelIntelligence("google/gemini-4-neon")).toBe(61.5);
   });

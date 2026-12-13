@@ -119,3 +119,80 @@ test("Xingchi Astra uses exact official metadata while honoring vendor restricti
   expect(requests).toHaveLength(9);
   expect(requests.every((url) => url.endsWith("/v1/models"))).toBe(true);
 });
+
+test("Xingchi 6.3 Astra inherits the same official baseline, exact id only", async () => {
+  const registry = createDefaultProviderRegistry();
+  const discover = await registry.resolveModelDiscovery("xingchi");
+  expect(discover).toBeDefined();
+  const requests: string[] = [];
+  let entries: Record<string, unknown>[] = [
+    { id: "gpt-6.3-astra" },
+    { id: "gpt-6.3-astra-healthcare" },
+    { id: "gpt-6.2-astra" },
+  ];
+  const fetcher = Object.assign(async (input: RequestInfo | URL) => {
+    requests.push(String(input));
+    return Response.json({ data: entries });
+  }, { preconnect: fetch.preconnect });
+  const discoverXingchi = () => discover!({
+    baseUrl: "https://api.xingchiapi.com/v1",
+    credential: "synthetic-metadata-key",
+    fetcher,
+  });
+
+  // The vendor's own `/models` row carries the bare id and nothing else: this
+  // is the exact shape that produced 200K/64K with every capability off.
+  const bare = await discoverXingchi();
+  expect(bare?.find((model) => model.modelId === "gpt-6.3-astra")).toMatchObject({
+    contextLimit: 1_050_000,
+    outputLimit: 128_000,
+    modalities: { input: ["text", "image"], output: ["text"] },
+    reasoning: true,
+    toolCall: true,
+    webSearch: true,
+    wireFamily: "responses",
+    endpointPath: "/v1/responses",
+  });
+  // Exact id only: a sibling that is not in the baseline must not inherit it.
+  expect(bare?.find((model) => model.modelId === "gpt-6.3-astra-healthcare")).toMatchObject({
+    contextLimit: 200_000,
+    outputLimit: 64_192,
+    modalities: { input: ["text"], output: ["text"] },
+    reasoning: false,
+    toolCall: false,
+    webSearch: false,
+  });
+
+  // Explicit vendor limits and restrictions still win over the baseline.
+  entries = [{
+    id: "gpt-6.3-astra",
+    context_length: 32_000,
+    max_output_tokens: 8_192,
+    capabilities: { input: ["text"], reasoning: false, tool_call: false, web_search: false },
+  }];
+  const restricted = await discoverXingchi();
+  expect(restricted?.find((model) => model.modelId === "gpt-6.3-astra")).toMatchObject({
+    contextLimit: 32_000,
+    outputLimit: 8_192,
+    modalities: { input: ["text"], output: ["text"] },
+    reasoning: false,
+    toolCall: false,
+    webSearch: false,
+  });
+
+  // A non-Xingchi gateway serving the same id gets no vendor-specific baseline:
+  // the flags the baseline would have flipped stay off. Limits are not asserted
+  // here because they come from the bundled catalog snapshot, whose freshness is
+  // a separate concern from this override.
+  entries = [{ id: "gpt-6.3-astra" }];
+  const openai = await fetchOpenAICompatibleModels({
+    providerId: "openai",
+    baseUrl: "https://api.openai.com/v1",
+    fetcher,
+  });
+  expect(openai?.find((model) => model.modelId === "gpt-6.3-astra")).toMatchObject({
+    reasoning: false,
+    toolCall: false,
+    webSearch: false,
+  });
+});

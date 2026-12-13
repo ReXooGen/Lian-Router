@@ -59,6 +59,7 @@ import {
   XingchiBalanceCard,
   supportsXingchiBalance,
 } from "./provider-detail/XingchiBalanceCard";
+import { FreepiCard, FreepiAccounts, FreepiSignIn, supportsFreepi } from "./provider-detail/FreepiCard";
 import { AutoClawTokenDialog } from "./provider-detail/AutoClawTokenDialog";
 import { AddModelModal, ModelGrid } from "./provider-detail/Models";
 import { ModelGroupsDialog } from "./provider-detail/ModelGroupsDialog";
@@ -502,7 +503,7 @@ export default function ProviderDetail(): ReactNode {
           </CardBody>
         </Card>
       ) : (
-        <Card>
+        <Card className={supportsFreepi(id) ? "fp-account-card" : undefined}>
           <CardHeader
             title="Accounts"
             subtitle={`${accounts.length} total · ${activeAccounts} active · ${accounts.length - activeAccounts} disabled`}
@@ -555,6 +556,7 @@ export default function ProviderDetail(): ReactNode {
                     {startLoopback.isPending ? "Starting..." : "Login via loopback helper"}
                   </Button>
                 )}
+                {supportsFreepi(id) && <FreepiSignIn />}
                 <XingchiBrowserActions
                   providerId={id}
                   capability={keyCreationCapability.data}
@@ -604,6 +606,9 @@ export default function ProviderDetail(): ReactNode {
                 message="Failed to load accounts"
                 onRetry={() => accountsQuery.refetch()}
               />
+            ) : supportsFreepi(id) ? (
+              <FreepiAccounts accounts={visibleAccounts} onImport={() => setAddAccountOpen(true)}
+                renderAccounts={(group) => <AccountsList providerId={id} accounts={group} onDelete={setDeleteTarget} />} />
             ) : accounts.length === 0 ? (
               supportsXingchiBalance(id) ? (
                 <EmptyState
@@ -649,6 +654,12 @@ export default function ProviderDetail(): ReactNode {
       {/* Xingchi — account balances and the daily check-in snapshot */}
       {supportsXingchiBalance(id) ? (
         <XingchiBalanceCard providerId={id} providerAccounts={accounts} />
+      ) : null}
+
+      {/* Freepi's advertised models are separate from the routable registry. */}
+      {supportsFreepi(id) ? (
+        <FreepiCard providerId={id} accounts={accountsQuery.isSuccess ? visibleAccounts : []}
+          registry={modelsQuery.isSuccess ? modelsQuery.data : undefined} />
       ) : null}
 
       {/* Claim plan — per-account campaigns, above the model catalog */}

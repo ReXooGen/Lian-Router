@@ -241,7 +241,9 @@ exclusive `gateway_user_agent` (boolean) instead stamps `user-agent: LianRouter/
 
 **Streaming probe recovery.** After an opaque upstream 400, a non-stream Responses probe retries once per account over the same wire with streaming and at most 32 output tokens, before account fallback. Other refusal classes do not trigger this retry. `streamedRetry` reports whether this path was attempted.
 
-**Xingchi Astra metadata provenance.** Only exact `xingchi/gpt-6-astra` uses the model-specific official baseline from `https://developers.openai.com/api/docs/models/gpt-6-astra` (checked 2026-12-04): 1,050,000 total context, 128,000 maximum output, text/image input, text output, reasoning, function calling, and Responses Web search. The authorized vendor `/v1/models` metadata read returned the exact ID without these fields; explicit vendor limits, modality lists, and boolean restrictions take precedence whenever supplied. This describes documented model support, not end-to-end verification of Xingchi's tool transport. It does not apply to name-prefix variants, Sol, Claude, or other providers. Already persisted rows require metadata reconciliation after the corrected backend is activated; this policy does not refresh databases automatically.
+**Xingchi Astra metadata and transport.** Only the exact Xingchi model IDs `gpt-6-astra` and `gpt-6.3-astra` use the Astra baseline when the vendor returns an ID without details: 1,050,000 context tokens, 128,000 output tokens, text and image input, text output, reasoning, function calling and Responses web search. Explicit vendor limits, input modalities and capability restrictions take precedence. This fallback does not apply to similarly named variants or other providers. Re-sync persisted Xingchi models after activating the updated backend; a restart alone does not reconcile discovered metadata.
+
+For these two models, the bundled adapter sends Chat and Responses requests upstream as streaming `/v1/responses` requests without `stream_options`. The caller still receives its requested JSON or SSE format. Messages targets and adapters without Responses support retain their original wire behavior. Declared capabilities do not establish live upstream availability.
 
 ## Seeding / catalog / discovery flow
 
@@ -365,6 +367,13 @@ database. Per-provider entry points live in `integrations/`, registered as each 
   restart while a first-run install still receives its bundled fallback.
   Antigravity uses replacement because its static roster is only a fallback; account `fetchAvailableModels`
   is authoritative. Failed/empty discovery does not mutate rows.
+- **Freepi.** The first-run fallback is `deepseek-v4.1-flash` only. A successful, nonempty
+  credential-scoped `/v1/models` list replaces automatic routes; the public catalog groups never seed
+  routes. The official inference origin and its `/v1` base both discover at `/v1/models`. Dispatch
+  uses the bare origin with `/v1/chat/completions`, `/v1/responses` or `/v1/messages`. The exact
+  [sponsored model](https://freepi.ai/models/deepseek-v4.1-flash.md) has zero token cost; explicit
+  vendor limits and capability restrictions override the published defaults. Migration `0039` promotes
+  an official `freepi` BYOK parent in place, rejecting ambiguous origins or inherited tenant scope.
 - **Antigravity request-shaped refusals.** Cloud Code answers a request it refuses on
   content with a bare `RESOURCE_EXHAUSTED` 429 — no reset time, no retry hint, no
   details — while the account still has allowance. The adapter distinguishes that

@@ -230,6 +230,30 @@ export class OpenAICompatibleAdapter extends BaseProviderAdapter {
     return this.config.supported_wire_families;
   }
 
+  private usesAstraResponses(target: ProviderDispatchTarget): boolean {
+    return this.provider_id === "xingchi" && target.provider_id === "xingchi" &&
+      (target.model_id === "gpt-6-astra" || target.model_id === "gpt-6.3-astra") &&
+      (target.wire_family === "chat" || target.wire_family === "responses") &&
+      this.supportedFamilies.includes("responses");
+  }
+
+  override dispatch(
+    request: CanonicalRequest,
+    target: ProviderDispatchTarget,
+    context: ProviderDispatchContext,
+  ): AsyncIterable<CanonicalEvent> {
+    if (this.usesAstraResponses(target) && this.supportedFamilies.includes(target.wire_family)) {
+      // Only the upstream leg streams. The proxy still encodes the caller's
+      // original surface and stream mode from the resulting canonical events.
+      const path = resolveEndpoint("responses", this.config.endpoint_paths_by_wire_family);
+      if (target.wire_family !== "responses" || target.endpoint_path !== path) {
+        target = { ...target, wire_family: "responses", endpoint_path: path };
+      }
+      if (!request.stream) request = { ...request, stream: true };
+    }
+    return super.dispatch(request, target, context);
+  }
+
   protected override onUpstreamFailure(error: unknown, context: ProviderDispatchContext): void {
     this.config.onUpstreamFailure?.(error, context);
   }
@@ -274,7 +298,11 @@ export class OpenAICompatibleAdapter extends BaseProviderAdapter {
     const payload = encodeWireRequest(wireFamily, effectiveRequest, {
       supportsPromptCaching: this.config.supports_prompt_caching !== false,
     });
-    if (this.config.streaming_usage_mode !== "none" && effectiveRequest.stream) {
+    if (this.usesAstraResponses(candidate)) {
+      // Astra reports usage in response.completed. Drop even caller-supplied
+      // stream_options forwarded by the Responses codec.
+      delete payload["stream_options"];
+    } else if (this.config.streaming_usage_mode !== "none" && effectiveRequest.stream) {
       // OpenAI-compatible bridges only report token usage on a stream when the
       // caller asks for it. Without this, a custom provider's streamed
       // requests record input 0 / output 0 because the upstream never sends a

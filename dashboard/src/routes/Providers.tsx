@@ -1076,6 +1076,7 @@ const FREE_AVAILABLE_IDS = new Set([
   "aihubmix",
   "cloudflare",
   "xingchi",
+  "freepi",
 ]);
 
 /**

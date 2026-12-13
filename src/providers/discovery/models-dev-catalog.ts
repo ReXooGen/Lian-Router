@@ -1,4 +1,5 @@
 import baseModels from "./base-models.json";
+import { FREEPI_FLASH } from "./freepi-metadata";
 
 /** Billing metadata from the prebuilt models.dev base catalog. */
 export interface ModelsDevModelCost {
@@ -241,6 +242,9 @@ export class ModelsDevCatalog {
    */
   resolve(providerId: string, modelId: string): ModelsDevModelMetadata | undefined {
     const provider = providerId.trim().toLowerCase();
+    // Keep the sponsored serving out of the bare-id price vote. Sync and usage
+    // both consult this resolver independently of the adapter's model list.
+    if (provider === "freepi" && modelId === FREEPI_FLASH.id) return FREEPI_FLASH;
     const normalizedModel = modelId.trim().toLowerCase();
     // Try the id as given, then its models.dev filing name. The mapped name is
     // a second chance, not a replacement: an id that already matches exactly

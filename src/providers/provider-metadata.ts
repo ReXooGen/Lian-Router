@@ -95,6 +95,8 @@ const RAW_BUNDLED_PROVIDER_METADATA = [
   // joins `/v1/...` paths onto it; a `/v1` base would project `/responses` for
   // every catalog row and dispatch it at the origin root.
   { id: "xingchi", displayName: "Xingchi", baseUrl: "https://api.xingchiapi.com", wireFamilyDefault: "responses" },
+  // Freepi chat, responses and messages all carry /v1 in the endpoint path.
+  { id: "freepi", displayName: "Freepi", baseUrl: "https://inference.freepi.ai", wireFamilyDefault: "chat" },
   { id: "zai", displayName: "Z.AI", baseUrl: "https://api.z.ai/api/paas/v4" },
   {
     id: "zcode",

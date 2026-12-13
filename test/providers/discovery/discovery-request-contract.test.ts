@@ -210,6 +210,8 @@ const EXPECTED: Readonly<Record<string, ExpectedDiscovery>> = {
   // bearer key. The bundled base is the bare origin, so discovery normalizes to
   // the vendor's `/v1` root before joining `/models`.
   xingchi: { url: "https://api.xingchiapi.com/v1/models", authHeader: "authorization" },
+  // Freepi's credential-scoped roster always lives under /v1, even on a bare base.
+  freepi: { url: "https://inference.freepi.ai/v1/models", authHeader: "authorization" },
   // Zed mints an LLM token first, then reads `/models`; the first request is
   // the one that proves the credential reached the right host.
   zed: {

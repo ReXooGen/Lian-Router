@@ -3,6 +3,7 @@ import { Elysia } from "elysia";
 import { consoleErrorHandler } from "../shared/errors";
 import { registerAccountQuotaGlobalRoutes } from "./account-quota-global";
 import { registerAccountQuotaTenantRoutes } from "./account-quota-tenant";
+import { registerFreepiQuotaRoutes } from "./freepi-quota";
 import { createQuotaRefreshDeps, type AccountQuotaRoutesDeps } from "./account-quota-shared";
 import { resetBackgroundQuotaRefreshesForTests } from "./account-quota-view";
 import { registerProviderNotificationRoutes } from "../notifications/routes";
@@ -25,6 +26,7 @@ export function createAccountQuotaRoutes(deps: AccountQuotaRoutesDeps): Elysia {
   registerAccountQuotaTenantRoutes(app, deps, refreshDeps);
   registerAccountQuotaGlobalRoutes(app, deps, refreshDeps);
   registerProviderNotificationRoutes(app, deps);
+  registerFreepiQuotaRoutes(app, { accessResolver: deps.accessResolver });
   if (deps.xingchiKeyCreation !== undefined) app.use(createXingchiKeyCreationRoutes(deps.xingchiKeyCreation));
   return app;
 }

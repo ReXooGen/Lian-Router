@@ -8,6 +8,7 @@ import type { QuotaFetcher } from "./quota/quota-support";
 import { modelsDevCatalog } from "./discovery/models-dev-catalog";
 import type { ProviderModelDiscovery } from "./discovery/discovery-types";
 import { fetchOpenAICompatibleModels } from "./discovery/openai-model-discovery";
+import { FREEPI_ENDPOINTS } from "./integrations/freepi/freepi-onboarding-config";
 import { XINGCHI_API_BASE_URL } from "./integrations/xingchi/xingchi-onboarding-config";
 import { ompIdentityHeaders } from "./operations/custom-cli-headers";
 
@@ -499,6 +500,18 @@ export const PROVIDER_CAPABILITIES = {
       responses: "/v1/responses",
       messages: "/v1/messages",
     },
+  },
+  freepi: {
+    loadAdapter: async () => createApiKeyAdapter((await import("./integrations/freepi/freepi-spec")).FREEPI_SPEC),
+    loadModels: async () => (await import("./integrations/freepi/freepi-models")).FREEPI_MODELS,
+    // The published catalog isn't a routing table. A successful account
+    // roster supersedes the single first-run fallback, including its limits.
+    modelDiscoveryMode: "replace",
+    modelDiscoveryRequiresCredential: true,
+    loadModelDiscovery: openAIModelDiscovery("freepi", {
+      headers: (credential) => ({ authorization: `Bearer ${credential}` }),
+    }),
+    endpointPathsByWireFamily: FREEPI_ENDPOINTS,
   },
   autoclaw: {
     loadAdapter: async () => createApiKeyAdapter((await import("./integrations/autoclaw/spec")).AUTOCLAW_SPEC),

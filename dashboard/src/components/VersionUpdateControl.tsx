@@ -26,6 +26,10 @@ export function VersionUpdateControl(): ReactElement {
   const current = release?.current.trim().replace(/^v/, "");
   const error = check.error ?? (statusQuery.isError ? statusQuery.error : null);
   const label = check.isPending ? "Checking…" : running ? "View progress" : available ? "Update" : "Check for update";
+  const checkedMessage = latest ? latest === current
+    ? "Up to date with the latest checked release."
+    : "No compatible update available in the latest check."
+    : "Check GitHub for a newer release";
 
   const cancelClose = (): void => {
     clearTimeout(closeTimer.current);
@@ -87,6 +91,7 @@ export function VersionUpdateControl(): ReactElement {
           className={`brand-update-button${available || running ? " brand-update-button--available" : ""}`}
           aria-label={label}
           aria-busy={check.isPending}
+          title={!available && !running ? checkedMessage : undefined}
           aria-haspopup={available || running ? "dialog" : undefined}
           aria-expanded={available ? preview !== null : undefined}
           aria-controls={preview !== null ? previewId : undefined}
@@ -119,8 +124,8 @@ export function VersionUpdateControl(): ReactElement {
           <span>Update check failed: {error.message}</span>{" "}
           <button type="button" onClick={() => check.mutate()}>Retry</button>
         </div>
-      ) : !check.isPending && !running && (status?.latest ?? check.data?.latest) != null && !available ? (
-        <p className="brand-update-feedback" role="status">{latest === current ? "Up to date with the latest checked release." : "No compatible update available in the latest check."}</p>
+      ) : check.isSuccess && !check.isPending && !running && !available ? (
+        <p className="brand-update-status" role="status">{checkedMessage}</p>
       ) : null}
       {preview !== null && available && !modalOpen ? createPortal(
         <div

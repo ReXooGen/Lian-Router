@@ -164,6 +164,7 @@ export const queryKeys = {
     xingchiAutoClaim: () => ["console", "quota", "xingchi-auto-claim"] as const,
     xingchiLinkOptions: () => ["console", "quota", "xingchi-account-link"] as const,
     xingchiVendorSessions: () => ["console", "quota", "xingchi-vendor-sessions"] as const,
+    freepiCatalog: () => ["console", "quota", "freepi-catalog"] as const,
     xingchiVendorKeys: (sessionId: string) => ["console", "quota", "xingchi-vendor-sessions", sessionId, "keys"] as const,
     xingchiKeyCreationCapabilities: () =>
       ["console", "quota", "xingchi-key-creation-capabilities"] as const,

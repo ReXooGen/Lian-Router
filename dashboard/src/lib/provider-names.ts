@@ -102,6 +102,7 @@ const BUILT_IN_PROVIDER_DISPLAY_NAMES: Record<string, string> = {
   mmf: "MMF",
   "vertex-partner": "Vertex Partner",
   xingchi: "Xingchi",
+  freepi: "Freepi",
   zed: "Zed",
 };
 

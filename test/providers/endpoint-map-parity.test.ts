@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { PROVIDER_CAPABILITIES } from "../../src/providers/default-registry";
+import { FREEPI_SPEC } from "../../src/providers/integrations/freepi/freepi-spec";
 import type { WireFamily } from "../../src/transport/canonical-model";
 
 /**
@@ -31,6 +32,7 @@ describe("registry endpoint map ↔ model catalog parity", () => {
         "browseruse",
         "cerebras",
         "cloudflare",
+        "freepi",
         "minimax",
         "minimax-cn",
         "minimax-code",
@@ -50,6 +52,13 @@ describe("registry endpoint map ↔ model catalog parity", () => {
 
   for (const [providerId, cap] of entries) {
     test(`${providerId} registry paths match its catalog`, async () => {
+      // Freepi's one bundled row is routeable on all three surfaces, while a
+      // catalog row can name only one family. Its adapter spec carries the
+      // same map; guard the pair there instead of against the row.
+      if (providerId === "freepi") {
+        expect(cap.endpointPathsByWireFamily).toEqual(FREEPI_SPEC.endpoint_paths_by_wire_family);
+        return;
+      }
       const models = cap.loadModels ? await cap.loadModels() : [];
       // A provider with no bundled catalog (ollamacloud discovers its models)
       // declares its families in the adapter spec instead; the capability gate
