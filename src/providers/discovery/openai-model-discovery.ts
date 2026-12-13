@@ -50,7 +50,7 @@ interface OpenAICompatibleMetadataFallback {
 //
 // Keyed by exact id, never by prefix: `gpt-6.3-astra-healthcare` and other
 // variants keep their own catalog row instead of inheriting this one.
-const XINGCHI_GPT6_METADATA: Readonly<Record<string, OpenAICompatibleMetadataFallback>> = {
+const XINGCHI_GPT_METADATA: Readonly<Record<string, OpenAICompatibleMetadataFallback>> = {
   "gpt-6": {
     contextLimit: 1_050_000,
     outputLimit: 128_000,
@@ -123,12 +123,85 @@ const XINGCHI_GPT6_METADATA: Readonly<Record<string, OpenAICompatibleMetadataFal
     toolCall: true,
     webSearch: true,
   },
+  // The gpt-5 generation has the same failure mode and the same remedy: a bare
+  // id from the vendor, no catalog row under a bare key, and the fabricated
+  // 200K/64K default advertising a capable model as one fifth its size with
+  // reasoning off. Values below are the first-party `openai` row in models.dev.
+  //
+  // Deliberately absent: `gpt-5.3-codex-spark` has a single reseller row and no
+  // first-party filing, and the `gpt-image-*` rows publish no context window at
+  // all. Guessing a window for those would repeat the exact bug this table
+  // exists to fix, so they keep whatever the vendor declares.
+  "gpt-5.2": {
+    contextLimit: 400_000,
+    outputLimit: 128_000,
+    modalities: { input: ["text", "image"], output: ["text"] },
+    reasoning: true,
+    toolCall: true,
+    webSearch: true,
+  },
+  "gpt-5.4": {
+    contextLimit: 1_050_000,
+    outputLimit: 128_000,
+    modalities: { input: ["text", "image"], output: ["text"] },
+    reasoning: true,
+    toolCall: true,
+    webSearch: true,
+  },
+  "gpt-5.4-mini": {
+    contextLimit: 400_000,
+    outputLimit: 128_000,
+    modalities: { input: ["text", "image"], output: ["text"] },
+    reasoning: true,
+    toolCall: true,
+    webSearch: true,
+  },
+  "gpt-5.5": {
+    contextLimit: 1_050_000,
+    outputLimit: 128_000,
+    modalities: { input: ["text", "image"], output: ["text"] },
+    reasoning: true,
+    toolCall: true,
+    webSearch: true,
+  },
+  "gpt-5.6": {
+    contextLimit: 1_050_000,
+    outputLimit: 128_000,
+    modalities: { input: ["text", "image"], output: ["text"] },
+    reasoning: true,
+    toolCall: true,
+    webSearch: true,
+  },
+  "gpt-5.6-luna": {
+    contextLimit: 1_050_000,
+    outputLimit: 128_000,
+    modalities: { input: ["text", "image"], output: ["text"] },
+    reasoning: true,
+    toolCall: true,
+    webSearch: true,
+  },
+  "gpt-5.6-sol": {
+    contextLimit: 1_050_000,
+    outputLimit: 128_000,
+    modalities: { input: ["text", "image"], output: ["text"] },
+    reasoning: true,
+    toolCall: true,
+    webSearch: true,
+  },
+  "gpt-5.6-terra": {
+    contextLimit: 1_050_000,
+    outputLimit: 128_000,
+    modalities: { input: ["text", "image"], output: ["text"] },
+    reasoning: true,
+    toolCall: true,
+    webSearch: true,
+  },
 };
 
 /** Exact-id Xingchi GPT-6 baseline, or `undefined` for every other id. */
-function xingchiGpt6Baseline(providerId: string | undefined, id: string): OpenAICompatibleMetadataFallback | undefined {
+function xingchiGptBaseline(providerId: string | undefined, id: string): OpenAICompatibleMetadataFallback | undefined {
   if (providerId !== "xingchi") return undefined;
-  return Object.hasOwn(XINGCHI_GPT6_METADATA, id) ? XINGCHI_GPT6_METADATA[id] : undefined;
+  return Object.hasOwn(XINGCHI_GPT_METADATA, id) ? XINGCHI_GPT_METADATA[id] : undefined;
 }
 
 // An id-only roster row inherits the documented serving. The baseline path
@@ -172,7 +245,7 @@ export async function fetchOpenAICompatibleModels(
       const id = sanitizeUpstreamLabel(entry.id);
       if (id === undefined) continue;
       const metadataPolicy = options.metadataFallback?.(id) ??
-        (xingchiGpt6Baseline(options.providerId, id) ?? freepiBaseline(options.providerId, id) ?? "catalog");
+        (xingchiGptBaseline(options.providerId, id) ?? freepiBaseline(options.providerId, id) ?? "catalog");
       const baseline = typeof metadataPolicy === "object" ? metadataPolicy : undefined;
       const upstreamOnly = metadataPolicy === "none";
       const fallback = baseline ?? (upstreamOnly ? undefined : modelsDevCatalog.resolve(options.providerId ?? "", id));

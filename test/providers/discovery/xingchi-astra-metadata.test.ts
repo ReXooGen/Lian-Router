@@ -238,3 +238,47 @@ test("Xingchi gpt-6 roster keeps published limits when vendor rows carry only an
     });
   }
 });
+
+test("Xingchi gpt-5 roster uses first-party limits and leaves unsourced ids alone", async () => {
+  const registry = createDefaultProviderRegistry();
+  const discover = await registry.resolveModelDiscovery("xingchi");
+  expect(discover).toBeDefined();
+  const sourced = {
+    "gpt-5.2": 400_000,
+    "gpt-5.4": 1_050_000,
+    "gpt-5.4-mini": 400_000,
+    "gpt-5.5": 1_050_000,
+    "gpt-5.6": 1_050_000,
+    "gpt-5.6-luna": 1_050_000,
+    "gpt-5.6-sol": 1_050_000,
+    "gpt-5.6-terra": 1_050_000,
+  };
+  const ids = [...Object.keys(sourced), "gpt-5.3-codex-spark", "gpt-image-2"];
+  const fetcher = Object.assign(
+    async () => Response.json({ data: ids.map((id) => ({ id })) }),
+    { preconnect: fetch.preconnect },
+  );
+  const discovered = await discover!({
+    baseUrl: "https://api.xingchiapi.com/v1",
+    credential: "synthetic-metadata-key",
+    fetcher,
+  });
+  for (const [id, contextLimit] of Object.entries(sourced)) {
+    expect(discovered?.find((model) => model.modelId === id)).toMatchObject({
+      contextLimit,
+      outputLimit: 128_000,
+      reasoning: true,
+      toolCall: true,
+    });
+  }
+  // No first-party row publishes a window for these, so they keep the
+  // vendor-declared shape rather than inheriting a guessed one.
+  for (const id of ["gpt-5.3-codex-spark", "gpt-image-2"]) {
+    expect(discovered?.find((model) => model.modelId === id)).toMatchObject({
+      contextLimit: 200_000,
+      outputLimit: 64_192,
+      reasoning: false,
+      toolCall: false,
+    });
+  }
+});
