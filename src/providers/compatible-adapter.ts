@@ -61,8 +61,10 @@ export abstract class BaseProviderAdapter implements ProviderAdapter {
       // the deadline surfaces as `deadline_exceeded`, not "cancelled".
       const failure = abortFailure(lifecycle.signal, error);
       if (failure) throw failure;
-      this.onUpstreamFailure(error, transportContext);
-      throw error;
+      // A hook may free a spent upstream handle before answering, and may hand
+      // back the error the attempt loop should see instead of the original.
+      const replacement = await this.onUpstreamFailure(error, transportContext);
+      throw replacement ?? error;
     } finally {
       lifecycle.release();
     }
@@ -76,7 +78,12 @@ export abstract class BaseProviderAdapter implements ProviderAdapter {
    * where the same `context` that built the headers is still in hand, so the
    * next attempt can present a different one. Default: nothing to do.
    */
-  protected onUpstreamFailure(_error: unknown, _context: ProviderDispatchContext): void {}
+  protected onUpstreamFailure(
+    _error: unknown,
+    _context: ProviderDispatchContext,
+  ): unknown | Promise<unknown> {
+    return undefined;
+  }
 
   protected abstract prepareHeaders(
     context: ProviderDispatchContext,
@@ -136,7 +143,7 @@ export interface OpenAICompatibleAdapterConfig {
   readonly onUpstreamFailure?: (
     error: unknown,
     context: ProviderDispatchContext,
-  ) => void;
+  ) => void | Promise<unknown>;
   /**
    * "account" (default) forwards whatever `credential_kind` the dispatched
    * account declares. "never" unconditionally withholds `Authorization`
@@ -254,8 +261,11 @@ export class OpenAICompatibleAdapter extends BaseProviderAdapter {
     return super.dispatch(request, target, context);
   }
 
-  protected override onUpstreamFailure(error: unknown, context: ProviderDispatchContext): void {
-    this.config.onUpstreamFailure?.(error, context);
+  protected override async onUpstreamFailure(
+    error: unknown,
+    context: ProviderDispatchContext,
+  ): Promise<unknown> {
+    return this.config.onUpstreamFailure?.(error, context);
   }
 
   protected async prepareHeaders(

@@ -90,13 +90,25 @@ import {
   type ProviderRegistry,
 } from "../provider-registry";
 
-function isOpaqueProbeRefusal(error: unknown): error is GatewayError {
+/** An upstream sentence that only ever means "send this as a stream". */
+const STREAM_REQUIRED_RE =
+  /(?:only|not)\s+(?:accept|support)s?\s+stream(?:ing|ed)?|stream(?:ing)?\s+(?:is\s+)?required|(?:please\s+)?(?:set|enable|turn\s+on)\s+["']?stream["']?/i;
+
+/**
+ * An opaque upstream 400 that says nothing about the credential, the account,
+ * or the model: the request shape was refused. Some hosts only reveal *why* in
+ * the message body ("only accepts streaming requests; set stream: true"), so
+ * that sentence marks the attempt as retryable with `stream: true` instead of
+ * spending the account on a shape we can correct.
+ */
+function isBareProbeShapeRefusal(error: unknown): error is GatewayError {
   return error instanceof GatewayError && error.origin === "upstream" &&
     error.status === 400 && error.code === "invalid_request" &&
     error.details.providerCode === undefined && error.details.credentialEvidence !== true &&
     error.details.clientPolicyDenial !== true && error.details.rateLimitScope === undefined &&
     error.details.retryAfterMs === undefined;
 }
+
 
 /** Max models probed concurrently per batch (outside the sequential warm-up). */
 const PROBE_CONCURRENCY = 5;
@@ -853,10 +865,16 @@ export class ProviderProbingService {
             try {
               await dispatchProbe(attemptRequest);
             } catch (firstError) {
-              if (wireFamily !== "responses" || attemptRequest.stream ||
-                accountStreamRetryUsed || !isOpaqueProbeRefusal(firstError)) throw firstError;
-              // Xingchi accepted this same account/model over streaming Responses
-              // after refusing the non-stream shape. Recover before changing accounts.
+              // Any wire can refuse the non-stream shape: some Responses hosts
+              // answer 400 "only accepts streaming", and other gateways do the
+              // same on chat. A message that names the fix wins over the opaque
+              // heuristic; otherwise Responses keeps its historical retry.
+              if (attemptRequest.stream || accountStreamRetryUsed) throw firstError;
+              const refusalMessage = firstError instanceof Error ? firstError.message : String(firstError);
+              const demandsStream = STREAM_REQUIRED_RE.test(refusalMessage);
+              if (!demandsStream && (wireFamily !== "responses" || !isBareProbeShapeRefusal(firstError))) {
+                throw firstError;
+              }
               accountStreamRetryUsed = true;
               streamedRetry = true;
               const firstCapture = { ...providerCapture };
@@ -958,7 +976,7 @@ export class ProviderProbingService {
         upstreamStatusCode: attemptStatus,
       });
       if (dispatchError === undefined) break;
-      const opaqueUpstream400 = isOpaqueProbeRefusal(dispatchError);
+      const opaqueUpstream400 = isBareProbeShapeRefusal(dispatchError);
       // An opaque provider refusal does not establish a request-shape defect.
       // Try one other eligible account, without changing normal retry policy.
       if (opaqueUpstream400 && dispatchError instanceof GatewayError && firstOpaqueFailure === undefined) {

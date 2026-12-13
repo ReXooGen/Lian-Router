@@ -212,6 +212,9 @@ const EXPECTED: Readonly<Record<string, ExpectedDiscovery>> = {
   xingchi: { url: "https://api.xingchiapi.com/v1/models", authHeader: "authorization" },
   // Freepi's credential-scoped roster always lives under /v1, even on a bare base.
   freepi: { url: "https://inference.freepi.ai/v1/models", authHeader: "authorization" },
+  // The CLI origin publishes its roster publicly: discovery reads the same
+  // `/client-version` the vendor CLI consumes at startup, with no credential.
+  "freepi-cli": { url: "https://api.freepi.ai/client-version", authHeader: "none" },
   // Zed mints an LLM token first, then reads `/models`; the first request is
   // the one that proves the credential reached the right host.
   zed: {

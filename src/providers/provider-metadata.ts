@@ -97,6 +97,9 @@ const RAW_BUNDLED_PROVIDER_METADATA = [
   { id: "xingchi", displayName: "Xingchi", baseUrl: "https://api.xingchiapi.com", wireFamilyDefault: "responses" },
   // Freepi chat, responses and messages all carry /v1 in the endpoint path.
   { id: "freepi", displayName: "Freepi", baseUrl: "https://inference.freepi.ai", wireFamilyDefault: "chat" },
+  // Freepi CLI: the same vendor, but the origin that accepts the CLI's
+  // device-login JWT rather than an API key. One origin, one chat wire.
+  { id: "freepi-cli", displayName: "Freepi CLI", baseUrl: "https://api.freepi.ai", wireFamilyDefault: "chat" },
   { id: "zai", displayName: "Z.AI", baseUrl: "https://api.z.ai/api/paas/v4" },
   {
     id: "zcode",

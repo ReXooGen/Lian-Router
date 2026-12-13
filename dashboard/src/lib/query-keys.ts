@@ -165,6 +165,9 @@ export const queryKeys = {
     xingchiLinkOptions: () => ["console", "quota", "xingchi-account-link"] as const,
     xingchiVendorSessions: () => ["console", "quota", "xingchi-vendor-sessions"] as const,
     freepiCatalog: () => ["console", "quota", "freepi-catalog"] as const,
+    freepiSessions: () => ["console", "quota", "freepi-sessions"] as const,
+    freepiAllowance: (sessionId: string) =>
+      ["console", "quota", "freepi-allowance", sessionId] as const,
     xingchiVendorKeys: (sessionId: string) => ["console", "quota", "xingchi-vendor-sessions", sessionId, "keys"] as const,
     xingchiKeyCreationCapabilities: () =>
       ["console", "quota", "xingchi-key-creation-capabilities"] as const,

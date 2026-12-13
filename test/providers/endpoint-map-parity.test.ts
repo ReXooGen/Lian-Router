@@ -33,6 +33,7 @@ describe("registry endpoint map ↔ model catalog parity", () => {
         "cerebras",
         "cloudflare",
         "freepi",
+        "freepi-cli",
         "minimax",
         "minimax-cn",
         "minimax-code",

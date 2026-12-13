@@ -25,6 +25,13 @@ function renderPage(accounts: ProviderAccountResponse[], models: readonly {
     provider: "freepi", route: "/v1/chat/completions", wireFamily: "chat", contextLimit: null, outputLimit: null,
     ...model,
   })));
+  client.setQueryData(queryKeys.quota.freepiSessions(), {
+    sessions: [],
+    registration: {
+      signUpUrl: "https://freepi.ai/?ref=6vmehfcm", signInUrl: "https://freepi.ai/sign-in",
+      dashboardUrl: "https://freepi.ai/dashboard/api", referralCode: "6vmehfcm",
+    },
+  });
   client.setQueryData(queryKeys.quota.freepiCatalog(), {
     groups: [
       { id: "unlimited", title: "Free, no daily limit", models: [
@@ -56,7 +63,8 @@ test("Freepi onboarding is external; manual import remains available without acc
   const html = renderPage([]);
   expect(html).toContain("Freepi");
   expect(html).toContain("freepi.svg");
-  expect(html.match(/href="https:\/\/freepi.ai\/\?ref=6vmehfcm"/g)).toHaveLength(2);
+  expect(html.match(/href="https:\/\/freepi.ai\/\?ref=6vmehfcm"/g)).toHaveLength(1);
+  expect(html.match(/href="https:\/\/freepi.ai\/sign-in"/g)).toHaveLength(1);
   for (const action of ["Register Account", "Login", "Add Account", "Import Existing Keys", "Create API Key"]) expect(html).toContain(action);
   expect(html).not.toContain("Show API key");
   expect(html).toContain("API keys (0)");
@@ -73,7 +81,9 @@ test("groups real keys by tenant and email; independent label fallback keeps con
     "https://freepi.ai/dashboard/api", "https://freepi.ai/dashboard/usage", 'aria-expanded="true"']) expect(html).toContain(value);
   expect(html.match(/Show API key<\/a>/g)).toHaveLength(4);
   expect(html).toMatch(/Show API key<\/a><button[^>]+aria-label="Delete Primary"/);
-  expect(html).not.toMatch(/Link session|>Linked<|>Connected<|Reconnect|Unlinked API keys/);
+  expect(html).toContain("Link session");
+  expect(html).toContain("No Freepi session linked");
+  expect(html).not.toMatch(/>Linked<|>Connected<|Reconnect|Unlinked API keys/);
   expect(html).toContain("Freepi usage summary");
   expect(html).toContain("Gateway usage");
   expect(html).toContain("Manual snapshot");

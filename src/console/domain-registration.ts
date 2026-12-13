@@ -1,4 +1,5 @@
 import { DrizzleXingchiVendorSessionStore } from "../providers/integrations/xingchi/xingchi-vendor-session-store";
+import { DrizzleFreepiVendorSessionStore } from "../providers/integrations/freepi/freepi-vendor-session-store";
 import { findLocalBrowser } from "../providers/integrations/xingchi/xingchi-browser-login";
 import { Elysia } from "elysia";
 import { createCliToolsRoutes } from "./cli-tools/routes";
@@ -336,6 +337,7 @@ export function registerConsoleDomains(
     resolveCredential,
     resolvePeerAddress: ctx.resolvePeerAddress ?? (() => null),
     xingchiVendorSessions: new DrizzleXingchiVendorSessionStore(ctx.db),
+    freepiVendorSessions: new DrizzleFreepiVendorSessionStore(ctx.db),
     xingchiKeyCreation: {
       vendorSessions: new DrizzleXingchiVendorSessionStore(ctx.db),
       accessResolver: ctx.accessResolver,

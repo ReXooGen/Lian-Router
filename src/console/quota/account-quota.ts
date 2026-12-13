@@ -26,7 +26,13 @@ export function createAccountQuotaRoutes(deps: AccountQuotaRoutesDeps): Elysia {
   registerAccountQuotaTenantRoutes(app, deps, refreshDeps);
   registerAccountQuotaGlobalRoutes(app, deps, refreshDeps);
   registerProviderNotificationRoutes(app, deps);
-  registerFreepiQuotaRoutes(app, { accessResolver: deps.accessResolver });
+  if (deps.freepiVendorSessions !== undefined) {
+    registerFreepiQuotaRoutes(app, {
+      accessResolver: deps.accessResolver,
+      freepiVendorSessions: deps.freepiVendorSessions,
+      ...(deps.freepiFetcher !== undefined ? { freepiFetcher: deps.freepiFetcher } : {}),
+    });
+  }
   if (deps.xingchiKeyCreation !== undefined) app.use(createXingchiKeyCreationRoutes(deps.xingchiKeyCreation));
   return app;
 }

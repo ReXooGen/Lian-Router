@@ -1,13 +1,42 @@
-import { Bot, Brain, ChevronRight, ExternalLink, Eye, Wrench } from "lucide-react";
+import {
+  AlertTriangle,
+  Bot,
+  Brain,
+  ChevronRight,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  Link2,
+  Loader2,
+  RefreshCw,
+  Wrench,
+} from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { Card, CardBody, CardHeader } from "../../components/ui/card";
+import { ConfirmDialog } from "../../components/ConfirmDialog";
+import { Dialog } from "../../components/ui/dialog";
+import { Inline } from "../../components/ui/inline";
+import { Input } from "../../components/ui/input";
+import { Stack } from "../../components/ui/stack";
 import { ClipboardButton } from "../../components/patterns/clipboard-button";
 import type { ModelCatalogEntry, ProviderAccountResponse } from "../../lib/contracts";
-import { useFreepiCatalog, type FreepiCatalogModel } from "../../lib/hooks/freepi";
-import { FREEPI_API_URL, FREEPI_REF, FREEPI_SIGN_IN, FREEPI_USAGE_URL } from "./freepi-links";
+import { getErrorMessage } from "../../lib/helpers";
+import { queryKeys } from "../../lib/query-keys";
+import { toast } from "../../lib/toast";
+import {
+  useFreepiAllowance,
+  useFreepiCatalog,
+  useFreepiSessions,
+  useLinkFreepiSession,
+  useUnlinkFreepiSession,
+  type FreepiCatalogModel,
+  type FreepiVendorSession,
+} from "../../lib/hooks/freepi";
+import { FREEPI_API_URL, FREEPI_REF, FREEPI_SIGN_IN, FREEPI_SIGN_UP, FREEPI_USAGE_URL } from "./freepi-links";
 import { FreepiAllowance } from "./FreepiAllowance";
 import "./FreepiCard.css";
 
@@ -23,7 +52,7 @@ function VendorLink({ href, children }: { href: string; children: ReactNode }) {
 
 export function FreepiSignIn() {
   return <>
-    <VendorLink href={FREEPI_SIGN_IN}>Register Account</VendorLink>
+    <VendorLink href={FREEPI_SIGN_UP}>Register Account</VendorLink>
     <VendorLink href={FREEPI_SIGN_IN}>Login</VendorLink>
   </>;
 }
@@ -45,8 +74,15 @@ function gatewayUsage(accounts: readonly Account[], period: "usageToday" | "usag
   return `${tokens.toLocaleString()} tokens · ${requests.toLocaleString()} requests`;
 }
 
+interface AccountGroup {
+  readonly id: string;
+  readonly rows: readonly Account[];
+  readonly label: string;
+  readonly snapshotId: string;
+}
+
 /** A shared email groups local keys, not a verified vendor session. */
-function accountGroups(accounts: readonly Account[]) {
+function accountGroups(accounts: readonly Account[]): AccountGroup[] {
   const groups = new Map<string, Account[]>();
   for (const account of accounts) {
     if (account.providerId !== "freepi") continue;
@@ -63,7 +99,7 @@ function accountGroups(accounts: readonly Account[]) {
 }
 
 function VendorGroup({ group, renderAccounts, initiallyOpen }: {
-  group: ReturnType<typeof accountGroups>[number];
+  group: AccountGroup;
   renderAccounts: AccountsProps["renderAccounts"];
   initiallyOpen: boolean;
 }) {
@@ -122,6 +158,286 @@ function FreepiUsage({ accounts }: { accounts: readonly Account[] }) {
         <FreepiAllowance accountId={snapshotId} key={snapshotId} />
       </section>)}
     </CardBody>
+  </Card>;
+}
+
+const formatCredits = (value: number | null): string => value === null ? "—" : value.toLocaleString("en-US");
+
+/** Percent of the daily cap still available; `null` when either side is unknown. */
+function remainingPercent(left: number | null, cap: number | null): number | null {
+  if (left === null || cap === null || cap <= 0) return null;
+  return Math.max(0, Math.min(100, Math.round((left / cap) * 100)));
+}
+
+function AllowanceDial({ left, cap }: { readonly left: number | null; readonly cap: number | null }) {
+  const percent = remainingPercent(left, cap);
+  const radius = 26;
+  const circumference = 2 * Math.PI * radius;
+  const filled = percent === null ? 0 : (percent / 100) * circumference;
+  return <div className="fp-dial">
+    <svg width={64} height={64} viewBox="0 0 64 64" aria-hidden="true">
+      <circle cx="32" cy="32" r={radius} fill="none" stroke="var(--border)" strokeWidth="5" />
+      <circle cx="32" cy="32" r={radius} fill="none" stroke="var(--green)" strokeWidth="5"
+        strokeLinecap="round" strokeDasharray={`${filled} ${circumference}`} transform="rotate(-90 32 32)" />
+    </svg>
+    <span>{percent === null ? "—" : `${percent}%`}</span>
+  </div>;
+}
+
+function Metric({ label, value }: { readonly label: string; readonly value: string }) {
+  return <div className="fp-metric">
+    <div className="fp-metric-value">{value}</div>
+    <div className="fp-metric-label">{label}</div>
+  </div>;
+}
+
+/** Live allowance read through the linked dashboard session. Fails closed. */
+function AllowanceBlock({ sessionId }: { readonly sessionId: string }) {
+  const allowance = useFreepiAllowance(sessionId);
+  if (allowance.isPending) {
+    return <Inline gap="8px" style={{ color: "var(--text-secondary)", fontSize: "12px" }}>
+      <Loader2 size={13} className="animate-spin" /> Reading the vendor dashboard…
+    </Inline>;
+  }
+  if (allowance.data?.needsLogin) {
+    return <Inline gap="8px" style={{ color: "var(--text-secondary)", fontSize: "12px" }}>
+      <AlertTriangle size={13} /> Sign-in required. The linked session has expired. Link it again to refresh usage.
+    </Inline>;
+  }
+  // A failed read and an unrecognized response both mean unknown, not zero.
+  const data = allowance.isSuccess && allowance.data.available ? allowance.data : undefined;
+  const quota = data?.allowance;
+  const usage = data?.usage;
+  const metrics = [
+    ["Used today", quota?.used],
+    ["Resets in", quota?.resetsIn],
+    ["Requests today", usage?.requestsToday],
+    ["Tokens today", usage?.tokensToday],
+    ["Lifetime requests", usage?.lifetimeRequests],
+    ["Credits balance", usage?.creditBalance],
+    ["API keys", data?.keys.length || undefined],
+    ["Suspended", data?.suspended ? "yes" : undefined],
+  ] as const;
+  return <Stack gap="10px">
+    {quota && quota.left !== null && quota.cap !== null && quota.cap > 0 ? (
+      <Inline gap="14px" align="center">
+        <AllowanceDial left={quota.left} cap={quota.cap} />
+        <Stack gap="2px">
+          <span style={{ fontSize: "13px", fontWeight: 600 }}>
+            {formatCredits(quota.left)} of {formatCredits(quota.cap)} credits left today
+          </span>
+          <span style={{ fontSize: "11px", color: "var(--text-secondary)" }}>
+            Paid for by terminal ads · shared across all CLI sessions
+          </span>
+        </Stack>
+      </Inline>
+    ) : (
+      <Inline wrap gap="8px" style={{ color: "var(--text-secondary)", fontSize: "12px" }}>
+        <AlertTriangle size={13} aria-hidden="true" />
+        <span>Daily allowance unavailable</span>
+        <a href={FREEPI_USAGE_URL} target="_blank" rel="noopener noreferrer" style={{ textDecoration: "underline" }}>
+          Check /usage in the Freepi CLI
+        </a>
+      </Inline>
+    )}
+    {metrics.some(([, value]) => value != null) ? (
+      <div className="fp-metrics">
+        {metrics.map(([label, value]) => value == null ? null : <Metric key={label} label={label}
+          value={typeof value === "number" ? formatCredits(value) : value} />)}
+      </div>
+    ) : null}
+  </Stack>;
+}
+
+function Identity({ session, hidden, busy, onForget }: {
+  readonly session: FreepiVendorSession;
+  readonly hidden: boolean;
+  readonly busy: boolean;
+  readonly onForget: () => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const region = useId();
+  return <Stack gap="6px" style={{ fontSize: "12px", minWidth: 0 }}>
+    <Inline wrap justify="space-between" gap="8px">
+      <Button variant="ghost" aria-expanded={expanded} aria-controls={region}
+        onClick={() => setExpanded((open) => !open)}
+        style={{ minWidth: 0, height: "auto", justifyContent: "flex-start", flexWrap: "wrap", padding: "6px 0" }}>
+        <ChevronRight size={14} aria-hidden="true" style={{ transform: expanded ? "rotate(90deg)" : undefined }} />
+        <span style={{ overflowWrap: "anywhere", textAlign: "left" }}>{hidden ? "••••@••••" : session.email}</span>
+        <Badge tone={session.status === "connected" ? "info" : "warn"}>
+          {session.status === "connected" ? "Linked" : "Sign-in required"}
+        </Badge>
+        <span style={{ fontSize: "11px", color: "var(--text-secondary)" }}>Dashboard session</span>
+      </Button>
+      <Button variant="secondary" size="sm" disabled={busy} onClick={onForget}
+        title="Forget the saved dashboard session only">Forget session</Button>
+    </Inline>
+    <div id={region} hidden={!expanded}>
+      {expanded ? <Stack gap="4px" style={{ color: "var(--text-secondary)", overflowWrap: "anywhere", marginBottom: "8px" }}>
+        <span>Linked {new Date(session.connectedAt).toLocaleString()}</span>
+        {!hidden && session.referralCode ? <span>Referral: {session.referralCode}</span> : null}
+        <span>Allowance and usage appear below. API keys are managed separately.</span>
+      </Stack> : null}
+    </div>
+  </Stack>;
+}
+
+/** Paste-a-cookie-bundle dialog for linking a signed-in dashboard session. */
+function LinkSessionDialog({ onClose }: { readonly onClose: () => void }) {
+  const link = useLinkFreepiSession();
+  const [email, setEmail] = useState("");
+  const [raw, setRaw] = useState("");
+  const [error, setError] = useState<string | null>(null);
+
+  /**
+   * Accepts the browser's cookie list as pasted: `name<TAB>value` per line, or
+   * `name=value; name=value`. Both are what a devtools cookie pane copies as.
+   */
+  const parseCookies = (input: string): Record<string, string> => {
+    const out: Record<string, string> = {};
+    for (const line of input.split(/\r?\n/)) {
+      const tab = line.indexOf("\t");
+      if (tab > 0) {
+        const name = line.slice(0, tab).trim();
+        const value = line.slice(tab + 1).split("\t")[0]!.trim();
+        if (name.length > 0 && value.length > 0) out[name] = value;
+        continue;
+      }
+      for (const pair of line.split(";")) {
+        const eq = pair.indexOf("=");
+        if (eq <= 0) continue;
+        const name = pair.slice(0, eq).trim();
+        const value = pair.slice(eq + 1).trim();
+        if (name.length > 0 && value.length > 0) out[name] = value;
+      }
+    }
+    return out;
+  };
+
+  const submit = () => {
+    setError(null);
+    const cookies = parseCookies(raw);
+    if (!("__session" in cookies) || !("__client_uat" in cookies)) {
+      setError("The bundle needs both __session and __client_uat.");
+      return;
+    }
+    link.mutate({ email, cookies }, {
+      onSuccess: () => {
+        toast.success("Freepi session linked");
+        onClose();
+      },
+      onError: (cause) => setError(getErrorMessage(cause, "Could not link the session")),
+    });
+  };
+
+  return <Dialog open onClose={onClose} title="Link a Freepi session">
+    <Stack gap="14px">
+      <p style={{ fontSize: "12px", color: "var(--text-secondary)", margin: 0 }}>
+        Sign in at{" "}
+        <a href="https://freepi.ai/sign-in" target="_blank" rel="noreferrer" style={{ color: "var(--accent)" }}>
+          freepi.ai/sign-in
+        </a>{" "}
+        — new accounts should open{" "}
+        <a href={FREEPI_SIGN_UP} target="_blank" rel="noreferrer" style={{ color: "var(--accent)" }}>
+          the referral link
+        </a>{" "}
+        (code <code>{FREEPI_REF}</code>) so the daily allowance is credited. Then copy the{" "}
+        <code>__session</code> and <code>__client_uat</code> cookies from devtools and paste them below.
+      </p>
+      <Stack gap="6px">
+        <label style={{ fontSize: "12px", fontWeight: 600 }}>Account email</label>
+        <Input value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" />
+      </Stack>
+      <Stack gap="6px">
+        <label style={{ fontSize: "12px", fontWeight: 600 }}>Cookie bundle</label>
+        <textarea value={raw} onChange={(event) => setRaw(event.target.value)} rows={6}
+          placeholder={"__session\teyJhbGciOi...\n__client_uat\t1797138429"}
+          style={{
+            width: "100%", fontFamily: "var(--font-mono, monospace)", fontSize: "11px", padding: "8px",
+            borderRadius: "8px", border: "1px solid var(--border)", background: "var(--surface-2)",
+            color: "var(--text-primary)", resize: "vertical",
+          }} />
+      </Stack>
+      {error !== null ? <span style={{ fontSize: "12px", color: "var(--red)" }}>{error}</span> : null}
+      <Inline justify="flex-end" gap="8px">
+        <Button variant="secondary" size="sm" onClick={onClose} disabled={link.isPending}>Cancel</Button>
+        <Button variant="primary" size="sm" onClick={submit}
+          disabled={link.isPending || email.trim().length === 0 || raw.trim().length === 0}>
+          {link.isPending ? "Verifying…" : "Link session"}
+        </Button>
+      </Inline>
+    </Stack>
+  </Dialog>;
+}
+
+/** Live dashboard sessions: link, forget, and the allowance each one reads. */
+function FreepiSessions() {
+  const sessions = useFreepiSessions();
+  const unlink = useUnlinkFreepiSession();
+  const client = useQueryClient();
+  const [linking, setLinking] = useState(false);
+  const [forget, setForget] = useState<FreepiVendorSession | null>(null);
+  const [hidden, setHidden] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const identities = sessions.data?.sessions ?? [];
+  const refresh = async () => {
+    setRefreshing(true);
+    try {
+      const result = await sessions.refetch();
+      if (result.isSuccess) {
+        await Promise.all(result.data.sessions.map(({ id }) =>
+          client.invalidateQueries({ queryKey: queryKeys.quota.freepiAllowance(id), exact: true })));
+      }
+    } finally {
+      setRefreshing(false);
+    }
+  };
+  return <Card className="fp-sessions">
+    <CardHeader title="Freepi allowance" subtitle="Daily allowance and vendor usage"
+      icon={<ProviderIcon icon="freepi" name="Freepi" size={16} />}
+      action={<Inline wrap gap="8px">
+        {identities.length ? <Badge tone="info">{identities.length} linked</Badge> : null}
+        {identities.length ? <Button variant="secondary" size="sm"
+          icon={hidden ? <Eye size={13} /> : <EyeOff size={13} />} aria-pressed={hidden}
+          onClick={() => setHidden((current) => !current)}>
+          {hidden ? "Show emails" : "Hide emails"}
+        </Button> : null}
+        <Button variant="secondary" size="sm" icon={<Link2 size={13} />}
+          disabled={unlink.isPending} onClick={() => setLinking(true)}>Link session</Button>
+        <Button variant="secondary" size="sm"
+          icon={<RefreshCw size={13} className={refreshing || sessions.isFetching ? "animate-spin" : ""} />}
+          disabled={refreshing || sessions.isFetching} onClick={() => void refresh()}>Refresh</Button>
+      </Inline>} />
+    <CardBody>
+      {sessions.isPending ? (
+        <Inline gap="8px" style={{ color: "var(--text-secondary)", fontSize: "12px" }}>
+          <Loader2 size={13} className="animate-spin" /> Loading…
+        </Inline>
+      ) : sessions.isError ? (
+        <span style={{ fontSize: "12px", color: "var(--text-secondary)" }}>Could not read vendor sessions. Try Refresh.</span>
+      ) : !identities.length ? (
+        <Stack gap="4px" style={{ fontSize: "12px", color: "var(--text-secondary)" }}>
+          <strong>No Freepi session linked</strong>
+          <span>Use Link session to view allowance and usage. API keys work independently.</span>
+        </Stack>
+      ) : (
+        <Stack gap="8px">
+          {identities.map((session) => <Stack key={session.id} gap="10px" className="fp-session-row">
+            <Identity session={session} hidden={hidden} busy={unlink.isPending}
+              onForget={() => setForget(session)} />
+            <AllowanceBlock sessionId={session.id} />
+          </Stack>)}
+        </Stack>
+      )}
+    </CardBody>
+    {linking ? <LinkSessionDialog onClose={() => setLinking(false)} /> : null}
+    {forget ? <ConfirmDialog open danger title="Forget this Freepi session?"
+      message="Only the saved dashboard session will be removed. Your gateway API keys will stay in place."
+      confirmLabel="Forget session" onClose={() => setForget(null)}
+      onConfirm={async () => {
+        await unlink.mutateAsync(forget.id);
+        toast.success("Freepi session forgotten");
+      }} /> : null}
   </Card>;
 }
 
@@ -217,6 +533,7 @@ export function FreepiCard({ providerId, registry, accounts }: {
 }) {
   return supportsFreepi(providerId) ? <>
     <FreepiUsage accounts={accounts} />
+    <FreepiSessions />
     <Catalog registry={registry} />
   </> : null;
 }

@@ -103,6 +103,7 @@ const BUILT_IN_PROVIDER_DISPLAY_NAMES: Record<string, string> = {
   "vertex-partner": "Vertex Partner",
   xingchi: "Xingchi",
   freepi: "Freepi",
+  "freepi-cli": "Freepi CLI",
   zed: "Zed",
 };
 

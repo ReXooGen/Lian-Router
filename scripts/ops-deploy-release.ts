@@ -20,6 +20,7 @@
  *                 release carries launcher work and it still only ships the
  *                 feature surface to the server".
  *   --only=local  the npm launcher plus `lianrouter update`, as today.
+ *   --only=publish  publish the GitHub release and npm package, deploy nowhere.
  *   (default)     both, in that order, each verified separately.
  *
  * ## Chain
@@ -59,6 +60,7 @@
  *   bun run deploy:release -- 2.4.20 --only=vps --confirm
  *   bun run deploy:release -- 2.4.20 --only=local --confirm
  *   bun run deploy:release -- 2.4.20 --publish --confirm     # release, both targets
+ *   bun run deploy:release -- 2.4.20 --only=publish --publish --confirm
  *
  * Exit codes: 0 verified, 1 a step failed (named), 2 usage or guard refusal.
  */
@@ -121,7 +123,7 @@ interface Options {
   readonly publish: boolean;
   readonly skipBuild: boolean;
   readonly allowSelfHostPaths: boolean;
-  readonly only: "all" | "vps" | "local";
+  readonly only: "all" | "vps" | "local" | "publish";
   readonly vpsHost: string;
   readonly vpsRepo: string;
   readonly vpsInstallRoot: string;
@@ -133,7 +135,7 @@ interface Options {
 function usage(message: string): never {
   process.stderr.write(`${message}\n`);
   process.stderr.write(
-    "usage: bun run deploy:release -- <version> [--only=vps|local] [--confirm]\n" +
+    "usage: bun run deploy:release -- <version> [--only=vps|local|publish] [--confirm]\n" +
       "         [--publish] [--dry-run] [--skip-build] [--allow-self-host-paths]\n",
   );
   process.exit(2);
@@ -149,8 +151,8 @@ function parseOptions(argv: readonly string[]): Options {
     return index >= 0 ? argv[index + 1] : undefined;
   };
   const only = flag("--only");
-  if (only !== undefined && only !== "vps" && only !== "local") {
-    usage("--only must be vps or local");
+  if (only !== undefined && only !== "vps" && only !== "local" && only !== "publish") {
+    usage("--only must be vps, local or publish");
   }
   return {
     version,
@@ -331,6 +333,10 @@ async function main(): Promise<void> {
     process.exit(2);
   }
 
+  if (options.only === "publish" && !options.publish) {
+    usage("--only=publish publishes; add --publish so the intent is explicit");
+  }
+
   const apiKey = await readApiKey(options);
   const tag = `v${options.version}`;
   process.stdout.write(`${prefix}deploying lianrouter ${options.version} to ${options.only}\n`);
@@ -395,7 +401,7 @@ async function main(): Promise<void> {
   }
 
   // ------------------------------------------------------------------ vps
-  if (options.only !== "local") {
+  if (options.only === "all" || options.only === "vps") {
     process.stdout.write(`${prefix}[3/5] deploy to VPS (${options.vpsHost}) — feature surface only\n`);
     const changed = dryRun ? [] : changedFilesForTag(tag);
     assertVpsSurface(options, changed);
@@ -429,11 +435,11 @@ systemctl restart lianrouter`,
       dryRun,
     );
   } else {
-    process.stdout.write(`${prefix}[3/5] deploy to VPS — skipped (--only=local)\n`);
+    process.stdout.write(`${prefix}[3/5] deploy to VPS — skipped (--only=${options.only})\n`);
   }
 
   // ---------------------------------------------------------------- local
-  if (options.only !== "vps") {
+  if (options.only === "all" || options.only === "local") {
     process.stdout.write(`${prefix}[4/5] update local install\n`);
     if (dryRun) {
       process.stdout.write(`  $ npm i -g lianrouter@${options.version}\n`);
@@ -451,13 +457,13 @@ systemctl restart lianrouter`,
       run("lianrouter", ["update"], REPO_ROOT, false);
     }
   } else {
-    process.stdout.write(`${prefix}[4/5] update local install — skipped (--only=vps)\n`);
+    process.stdout.write(`${prefix}[4/5] update local install — skipped (--only=${options.only})\n`);
   }
 
   // --------------------------------------------------------------- verify
   process.stdout.write(`${prefix}[5/5] verify\n`);
   const results: Array<{ host: string; checks: Check[] }> = [];
-  if (options.only !== "local") {
+  if (options.only === "all" || options.only === "vps") {
     if (dryRun) {
       process.stdout.write(`  $ ssh ${options.vpsHost} '<verify ${options.vpsBase}>'\n`);
       results.push({ host: `vps ${options.vpsHost}`, checks: [{ name: "(dry-run)", ok: true, detail: "not executed" }] });
@@ -466,7 +472,7 @@ systemctl restart lianrouter`,
       results.push({ host: `vps ${options.vpsHost}`, checks: parseVerification(output) });
     }
   }
-  if (options.only !== "vps") {
+  if (options.only === "all" || options.only === "local") {
     if (dryRun) {
       process.stdout.write(`  $ bash -c '<verify ${options.localBase}>'\n`);
       results.push({ host: "local", checks: [{ name: "(dry-run)", ok: true, detail: "not executed" }] });
@@ -491,7 +497,11 @@ systemctl restart lianrouter`,
     process.stderr.write(`\n${prefix}verification failed\n`);
     process.exit(1);
   }
-  process.stdout.write(`\n${prefix}${options.version} verified on every target it was deployed to\n`);
+  if (options.only === "publish") {
+    process.stdout.write(`\n${prefix}${options.version} published; no target was deployed\n`);
+  } else {
+    process.stdout.write(`\n${prefix}${options.version} verified on every target it was deployed to\n`);
+  }
 }
 
 await main();

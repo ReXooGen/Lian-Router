@@ -152,6 +152,30 @@ export const xingchiVendorSessions = pgTable("xingchi_vendor_sessions", {
 
 export type XingchiVendorSession = typeof xingchiVendorSessions.$inferSelect;
 
+/**
+ * Freepi dashboard session: the Clerk cookie bundle behind one linked identity.
+ *
+ * Separate from `xingchi_vendor_sessions` because the two vendors authenticate
+ * differently — Freepi stores the whole cookie jar, not an OAuth token pair.
+ * The bundle is encrypted; `last_read_at` records the last successful read, and
+ * a bundle that stops answering reports `needs_login` rather than a stale
+ * number.
+ */
+export const freepiVendorSessions = pgTable("freepi_vendor_sessions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  tenantId: tenantRefRequired(),
+  email: text("email").notNull(),
+  cookiesCiphertext: bytea("cookies_ciphertext").notNull(),
+  referralCode: text("referral_code"),
+  lastReadAt: timestamp("last_read_at", { withTimezone: true }),
+  connectedAt: timestamp("connected_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  uniqueIndex("freepi_vendor_sessions_tenant_email_uidx").on(table.tenantId, table.email),
+]);
+
+export type FreepiVendorSession = typeof freepiVendorSessions.$inferSelect;
+
 export const providerAccounts = pgTable("provider_accounts", {
   id: uuid("id").primaryKey().defaultRandom(),
   providerId: text("provider_id")

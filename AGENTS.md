@@ -158,6 +158,7 @@ for a release, not incremented per commit.
 bun run deploy:release -- <version> --only=vps   --confirm   # feature surface only
 bun run deploy:release -- <version> --only=local --confirm   # npm launcher + gateway
 bun run deploy:release -- <version> --publish --confirm      # release, then both
+bun run deploy:release -- <version> --only=publish --publish --confirm  # GitHub + npm only
 bun run deploy:release -- <version> --dry-run                # print the plan
 ```
 

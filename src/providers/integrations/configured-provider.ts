@@ -93,7 +93,7 @@ export interface ApiKeyProviderSpec {
   readonly onUpstreamFailure?: (
     error: unknown,
     context: ProviderDispatchContext,
-  ) => void;
+  ) => void | Promise<unknown>;
 }
 
 /** Builds the adapter for one spec; `fetchImpl` is the transport seam. */

@@ -513,6 +513,20 @@ export const PROVIDER_CAPABILITIES = {
     }),
     endpointPathsByWireFamily: FREEPI_ENDPOINTS,
   },
+  "freepi-cli": {
+    loadAdapter: async () =>
+      createApiKeyAdapter((await import("./integrations/freepi/freepi-cli-spec")).FREEPI_CLI_SPEC),
+    loadModels: async () => (await import("./integrations/freepi/freepi-cli-models")).FREEPI_CLI_FALLBACK_MODELS,
+    // The CLI origin publishes its roster at `/client-version`; `/v1/models`
+    // is a 404 there, so discovery reads the CLI's own catalog instead.
+    loadModelDiscovery: async () =>
+      (await import("./integrations/freepi/freepi-cli-models")).discoverFreepiCliModels,
+    modelDiscoveryMode: "replace",
+    modelDiscoveryRequiresCredential: true,
+    endpointPathsByWireFamily: {
+      chat: "/v1/chat/completions",
+    },
+  },
   autoclaw: {
     loadAdapter: async () => createApiKeyAdapter((await import("./integrations/autoclaw/spec")).AUTOCLAW_SPEC),
     loadModels: async () => (await import("./integrations/autoclaw/spec")).AUTOCLAW_FALLBACK_MODELS,

@@ -118,3 +118,20 @@
   .fp-accounts .account-list { max-height: none; }
   .fp-accounts .account-row-actions { gap: 5px; }
 }
+
+/* Live vendor sessions: link, forget, and the allowance each one reads. */
+.fp-sessions .card-body { display: flex; flex-direction: column; gap: 10px; }
+.fp-session-row { border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; min-width: 0; }
+.fp-dial { position: relative; width: 64px; height: 64px; flex-shrink: 0; }
+.fp-dial span {
+  position: absolute; inset: 0; display: grid; place-items: center;
+  font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums;
+}
+.fp-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(112px, 100%), 1fr)); gap: 10px; }
+.fp-metric { min-width: 0; }
+.fp-metric-value {
+  font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+}
+.fp-metric-label {
+  font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-tertiary);
+}

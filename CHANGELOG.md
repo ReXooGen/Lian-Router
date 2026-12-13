@@ -1,14 +1,49 @@
 # Changelog
 
-## Unreleased
+## 2.4.37
 
-- Freepi now shows account health and traffic, manual local allowance snapshots,
-  and a grouped catalog with copyable CLI commands. Account sign-in and key
-  viewing stay on Freepi.
+### Freepi dashboard sessions
 
-- Keep the sidebar brand header compact: align the fixed-size logo with the
-  name and version/update row. Show successful check details in the button
-  tooltip and announce explicit checks without persistent multiline status.
+Link a signed-in Freepi dashboard to the gateway and read the vendor's own
+numbers instead of a snapshot taken by hand. A linked session stores the Clerk
+cookie bundle encrypted at rest, per tenant and email, and every read fails
+closed: a bundle that no longer answers reports `needs_login` rather than a
+stale allowance or an invented zero. The provider card gains **Link session**,
+**Forget**, the live daily allowance with resets timer, the usage counters and
+the account's API keys (prefix only). Registration keeps the referral code in
+the link, and **Login** goes to the plain sign-in page instead of the referral
+URL.
+
+### Freepi CLI provider
+
+`freepi-cli` joins the bundled providers with its own catalog: discovery reads
+the CLI origin's `/client-version` roster instead of `/v1/models`, which is a
+404 there, and falls back to the bundled model list when the fetch fails.
+
+### Probes retry a stream-only request shape
+
+Some hosts refuse the non-stream shape with an opaque `400`. The probe now
+recognises the "only accepts streaming requests" sentence and retries the model
+once with `stream: true` before spending the account, on any wire family — not
+just Responses. The adapter hook that frees a spent upstream handle may now
+answer asynchronously and hand back the error the attempt loop should see.
+
+### Xingchi limit corrections
+
+`gpt-6` and `gpt-5` limits are corrected together so a card no longer reports
+one family's numbers for the other, and the badge no longer overstates where the
+metadata came from.
+
+### Freepi account cards
+
+Freepi now shows account health and traffic, manual local allowance snapshots,
+and a grouped catalog with copyable CLI commands.
+
+### Sidebar
+
+Keep the sidebar brand header compact: align the fixed-size logo with the name
+and version/update row. Show successful check details in the button tooltip and
+announce explicit checks without persistent multiline status.
 
 ## 2.4.33
 

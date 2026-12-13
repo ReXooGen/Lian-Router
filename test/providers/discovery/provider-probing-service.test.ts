@@ -135,6 +135,26 @@ describe("probe opaque upstream account refusal", () => {
     expect(attempted).toEqual(["account-0", "account-0"]);
     expect(streams).toEqual([false, true]);
   });
+  test("opaque chat refusal that asks for streaming retries streamed on the same account", async () => {
+    const { result, attempted, streams } = await run([
+      opaque('本站只支持流式请求，请在客户端开启流式输出（"stream": true）。This site only accepts streaming requests; please set "stream": true.'),
+      undefined,
+    ], 1, "chat");
+    expect(result).toMatchObject({ ok: true, kind: "generated", accountAttempt: 1, streamedRetry: true });
+    expect(attempted).toEqual(["account-0", "account-0"]);
+    expect(streams).toEqual([false, true]);
+  });
+
+  test("a structured 400 still retries streamed when its message demands streaming", async () => {
+    const { result, attempted, streams } = await run([
+      new GatewayError("invalid_request", 400, 'only accepts streaming requests; please set "stream": true', { providerCode: "invalid_request_error" }, "upstream"),
+      undefined,
+    ], 1, "chat");
+    expect(result).toMatchObject({ ok: true, kind: "generated", streamedRetry: true });
+    expect(attempted).toEqual(["account-0", "account-0"]);
+    expect(streams).toEqual([false, true]);
+  });
+
   test("streamed refusal preserves the first error with no second streaming retry", async () => {
     const { result, streams } = await run([opaque(), opaque("stream refused")], 1, "responses");
     expect(result.ok).toBe(false);

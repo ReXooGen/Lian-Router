@@ -21,6 +21,7 @@ const iconAssets: Record<string, { file: string; ext: "svg" | "webp" | "png" }> 
   gemini: { file: "gemini", ext: "webp" },
   xingchi: { file: "xingchi", ext: "png" },
   freepi: { file: "freepi", ext: "svg" },
+  "freepi-cli": { file: "freepi", ext: "svg" },
   // Vertex serves the Gemini family and ships no separate brand mark in this
   // repo, so it reuses the Gemini asset rather than pointing at a missing file.
   vertex: { file: "gemini", ext: "webp" },
