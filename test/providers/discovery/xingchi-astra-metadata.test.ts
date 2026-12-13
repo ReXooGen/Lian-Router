@@ -196,3 +196,45 @@ test("Xingchi 6.3 Astra inherits the same official baseline, exact id only", asy
     webSearch: false,
   });
 });
+
+test("Xingchi gpt-6 roster keeps published limits when vendor rows carry only an id", async () => {
+  const registry = createDefaultProviderRegistry();
+  const discover = await registry.resolveModelDiscovery("xingchi");
+  expect(discover).toBeDefined();
+  // The vendor's `/v1/models` answers a bare id for every row. Before the
+  // gpt-6 baseline existed these landed on the bare-id catalog fallback, which
+  // fails closed when resellers disagree: `gpt-6-luna` has one row stating
+  // 50,000 output, and that alone pushed the model to the fabricated
+  // 200K/64K default with reasoning and tool calling switched off.
+  const ids = [
+    "gpt-6",
+    "gpt-6-astra",
+    "gpt-6-luna",
+    "gpt-6-sol",
+    "gpt-6.1-sol",
+    "gpt-6.1-terra",
+    "gpt-6.2-sol",
+    "gpt-6.2-astra",
+    "gpt-6.3-astra",
+  ];
+  const fetcher = Object.assign(
+    async () => Response.json({ data: ids.map((id) => ({ id })) }),
+    { preconnect: fetch.preconnect },
+  );
+  const discovered = await discover!({
+    baseUrl: "https://api.xingchiapi.com/v1",
+    credential: "synthetic-metadata-key",
+    fetcher,
+  });
+  for (const id of ids) {
+    expect(discovered?.find((model) => model.modelId === id)).toMatchObject({
+      contextLimit: 1_050_000,
+      outputLimit: 128_000,
+      modalities: { input: ["text", "image"], output: ["text"] },
+      reasoning: true,
+      toolCall: true,
+      wireFamily: "responses",
+      endpointPath: "/v1/responses",
+    });
+  }
+});

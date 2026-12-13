@@ -34,17 +34,80 @@ interface OpenAICompatibleMetadataFallback {
   readonly webSearch: boolean;
 }
 
-// Exact official model specifications, checked 2026-12-13:
-// https://developers.openai.com/api/docs/models/gpt-6-astra
-// https://developers.openai.com/api/docs/models/gpt-6.3-astra
-// Model support only; Xingchi tool transport has not been verified by inference.
+// Exact official model specifications, checked 2026-12-13 against models.dev.
+//
+// Xingchi's `/v1/models` answers a bare id and nothing else, so every row
+// would otherwise land on the bare-id catalog fallback. That fallback fails
+// closed whenever resellers disagree, and they do: `gpt-6-luna` has 32 rows
+// agreeing on 1,050,000/128,000 and one stating 50,000 output, which was enough
+// to send the whole model to the fabricated 200K/64K default with every
+// capability flag off. `gpt-6.2-sol` and `gpt-6.2-astra` are not filed under a
+// bare id at all, so they had no catalog row to fall back to.
+//
+// The baseline below states what the published specifications agree on. A
+// vendor row that declares its own limits or capabilities still wins over it
+// (see the `declared*` branches), so a narrower serving is not overstated.
 //
 // Keyed by exact id, never by prefix: `gpt-6.3-astra-healthcare` and other
-// variants keep their own catalog row. The vendor `/v1/models` response carries
-// the bare id and nothing else, so without this baseline the row lands on the
-// fabricated 200K/64K default with every capability flag off.
-const XINGCHI_ASTRA_METADATA: Readonly<Record<string, OpenAICompatibleMetadataFallback>> = {
+// variants keep their own catalog row instead of inheriting this one.
+const XINGCHI_GPT6_METADATA: Readonly<Record<string, OpenAICompatibleMetadataFallback>> = {
+  "gpt-6": {
+    contextLimit: 1_050_000,
+    outputLimit: 128_000,
+    modalities: { input: ["text", "image"], output: ["text"] },
+    reasoning: true,
+    toolCall: true,
+    webSearch: true,
+  },
   "gpt-6-astra": {
+    contextLimit: 1_050_000,
+    outputLimit: 128_000,
+    modalities: { input: ["text", "image"], output: ["text"] },
+    reasoning: true,
+    toolCall: true,
+    webSearch: true,
+  },
+  "gpt-6-luna": {
+    contextLimit: 1_050_000,
+    outputLimit: 128_000,
+    modalities: { input: ["text", "image"], output: ["text"] },
+    reasoning: true,
+    toolCall: true,
+    webSearch: true,
+  },
+  "gpt-6-sol": {
+    contextLimit: 1_050_000,
+    outputLimit: 128_000,
+    modalities: { input: ["text", "image"], output: ["text"] },
+    reasoning: true,
+    toolCall: true,
+    webSearch: true,
+  },
+  "gpt-6.1-sol": {
+    contextLimit: 1_050_000,
+    outputLimit: 128_000,
+    modalities: { input: ["text", "image"], output: ["text"] },
+    reasoning: true,
+    toolCall: true,
+    webSearch: true,
+  },
+  "gpt-6.1-terra": {
+    contextLimit: 1_050_000,
+    outputLimit: 128_000,
+    modalities: { input: ["text", "image"], output: ["text"] },
+    reasoning: true,
+    toolCall: true,
+    webSearch: true,
+  },
+  "gpt-6.2-sol": {
+    contextLimit: 1_050_000,
+    outputLimit: 128_000,
+    modalities: { input: ["text", "image"], output: ["text"] },
+    reasoning: true,
+    toolCall: true,
+    webSearch: true,
+  },
+  "gpt-6.2-astra": {
     contextLimit: 1_050_000,
     outputLimit: 128_000,
     modalities: { input: ["text", "image"], output: ["text"] },
@@ -62,10 +125,10 @@ const XINGCHI_ASTRA_METADATA: Readonly<Record<string, OpenAICompatibleMetadataFa
   },
 };
 
-/** Exact-id Xingchi Astra baseline, or `undefined` for every other id. */
-function xingchiAstraBaseline(providerId: string | undefined, id: string): OpenAICompatibleMetadataFallback | undefined {
+/** Exact-id Xingchi GPT-6 baseline, or `undefined` for every other id. */
+function xingchiGpt6Baseline(providerId: string | undefined, id: string): OpenAICompatibleMetadataFallback | undefined {
   if (providerId !== "xingchi") return undefined;
-  return Object.hasOwn(XINGCHI_ASTRA_METADATA, id) ? XINGCHI_ASTRA_METADATA[id] : undefined;
+  return Object.hasOwn(XINGCHI_GPT6_METADATA, id) ? XINGCHI_GPT6_METADATA[id] : undefined;
 }
 
 // An id-only roster row inherits the documented serving. The baseline path
@@ -109,7 +172,7 @@ export async function fetchOpenAICompatibleModels(
       const id = sanitizeUpstreamLabel(entry.id);
       if (id === undefined) continue;
       const metadataPolicy = options.metadataFallback?.(id) ??
-        (xingchiAstraBaseline(options.providerId, id) ?? freepiBaseline(options.providerId, id) ?? "catalog");
+        (xingchiGpt6Baseline(options.providerId, id) ?? freepiBaseline(options.providerId, id) ?? "catalog");
       const baseline = typeof metadataPolicy === "object" ? metadataPolicy : undefined;
       const upstreamOnly = metadataPolicy === "none";
       const fallback = baseline ?? (upstreamOnly ? undefined : modelsDevCatalog.resolve(options.providerId ?? "", id));

@@ -50,7 +50,12 @@ function formatProbeDuration(ms: number): string {
 }
 function modelSourceTitle(source: string | null): string {
   if (source === "builtin") return "Built-in model";
-  if (source === "discovered") return "Fetched from provider";
+  // `discovered` records where the *row* came from — a model-sync run — not
+  // where its limits came from. The two differ: Xingchi's `/v1/models` answers
+  // a bare id for every model, so these limits and capability flags are the
+  // bundled baseline, not the vendor's own numbers. Saying "from provider"
+  // here would credit the vendor with a figure it never sent.
+  if (source === "discovered") return "Listed by the provider's model sync · limits from the bundled catalog when the vendor omits them";
   return "Added manually";
 }
 
