@@ -185,6 +185,13 @@ stays silent on the no-op path, which runs on every restart. The line carries th
 tenant id, never a password, hash, fingerprint, or token; the sink is injected so tests record it
 without patching the process logger.
 
+**Gate tenant.** The gate account is placed in the canonical tenant, chosen by an explicit order —
+`name = 'Default'` first, then `created_at`, then `id` — not by an unordered `limit(1)`. Insert order
+made the credential's home depend on whatever else the database held, so a deployment carrying a
+throwaway tenant could attach `admin` to it; deleting that tenant cascaded the account away and the
+next boot placed it somewhere else again. The console then had no account to sign in with and
+answered `Invalid credentials` for a password nobody had changed.
+
 The login screen's default-password hint is a claim about a *usable credential*, so it is
 `usesDefaultPassword && !consoleManaged`. `resolveConsolePasswordGate` is sync and process-scoped
 and cannot read the DB, so `consolePasswordGateWithOwnership` applies the ownership flag the
@@ -685,6 +692,8 @@ Groups/categories come from the flow's live vendor session, filtered by the vend
 **Import existing Xingchi keys.** `GET /quota/xingchi-vendor-sessions/:sessionId/keys` returns safe candidate metadata only (`id`, `name`, `importable`). `POST /quota/xingchi-vendor-sessions/:sessionId/import-keys` requires `{keyIds:string[]}`; empty bodies, empty selections, duplicates, forged IDs, and unbounded selections are rejected before any local write. It re-fetches the selected tenant session's official vendor list, validates every requested ID, and imports only explicitly selected candidates. The route requires the existing observed-loopback/dashboard-write guard and a tenant-owned saved vendor session. It lists only the official vendor `GET /api/v1/keys` endpoint, at most twenty pages of one hundred keys with a 15-second per-request timeout, rejecting repeated identities/pages before writes. It never creates, revokes, or deletes vendor keys. Only conservative full-value `key`/`api_key` candidates are saved through the canonical encrypted provider-account store, linked to the selected vendorSessionId; known masks/truncation/control characters are unavailable. Existing credential conflicts become duplicate results; individual storage failures do not erase successful imports. Results contain counts and sanitized names/statuses only. `routingRefreshWarning` explicitly reports cache invalidation failure after durable imports. Candidate full-secret availability depends on the vendor response; masked candidates are never imported.
 
 Reconnect starts a flow bound to one existing tenant vendor-session id; the verified browser email must equal the selected session email before the same row is refreshed. A mismatch returns `identity_mismatch` without persistence. `DELETE /quota/xingchi-vendor-sessions/:sessionId` deletes only that local session and clears its account links; imported inference keys/accounts are preserved, and vendor-side keys are never changed. Deletion is rejected as `session_busy` while that saved identity is importing or reconnecting.
+
+**Batch account import with sessions.** `POST /quota/xingchi-accounts/batch` takes `{accounts:[{apiKey,accessToken?,refreshToken?,label?}]}` (1–100 rows) under tenant `dashboard:write`. Each row is a triple: the `sk-` key routes inference, while quota, balance, and check-in answer 401 without the dashboard session, so the access token is validated against `/api/v1/user/profile` and the saved vendor session is bound to the created account in the same write — the same foreign-key link the interactive "Link session" dialog produces. A rejected token does not lose the key: the account is created key-only and the row reports `session_rejected` with the vendor's reason. Duplicates are counted (`provider_account_duplicate`), a single bad row never aborts the batch, and discovery plus snapshot invalidation run once at the end so the first prompt works without pressing "Fetch models". Unknown fields on a row are rejected rather than stripped, because `{apiKey, api_key}` silently importing the wrong one is worse than a 400.
 
 ## Settings (`settings/`)
 

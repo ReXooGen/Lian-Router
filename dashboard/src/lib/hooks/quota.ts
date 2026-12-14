@@ -1089,3 +1089,44 @@ export function useAutoClawExpiry(accountId: string, enabled: boolean) {
     retry: false,
   });
 }
+
+export interface XingchiBatchRow {
+  readonly label: string;
+  readonly status: "imported" | "duplicate" | "session_rejected" | "failed";
+  readonly email?: string;
+  readonly reason?: string;
+}
+
+export interface XingchiBatchResponse {
+  readonly imported: number;
+  readonly duplicates: number;
+  readonly sessionRejected: number;
+  readonly failed: number;
+  readonly rows: readonly XingchiBatchRow[];
+  readonly routingRefreshWarning?: boolean;
+}
+
+/**
+ * Imports pasted Xingchi triples: API key plus dashboard session.
+ *
+ * Kept apart from the generic account-create mutation because a triple is one
+ * unit of work on the server — the session is validated and bound in the same
+ * request — and because the per-row outcome is what the dialog reports.
+ */
+export function useImportXingchiAccountsBatch() {
+  const queryClient = useQueryClient();
+  return useMutation<XingchiBatchResponse, ApiErrorShape, { accounts: readonly unknown[] }>({
+    mutationFn: (request) =>
+      consoleRequest<XingchiBatchResponse>("/quota/xingchi-accounts/batch", {
+        method: "POST",
+        body: JSON.stringify(request),
+      }),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.providers.accounts("xingchi") }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.providers.all }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.quota.xingchiVendorSessions() }),
+      ]);
+    },
+  });
+}

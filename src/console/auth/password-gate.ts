@@ -414,8 +414,23 @@ export async function reconcileConsolePasswordUser(
     await transaction.execute(GATE_SETUP_LOCK);
     const scope = transaction as unknown as LianRouterDatabase;
 
+    // The gate account must live in the canonical tenant, not "whichever row
+    // Postgres returns first". An unordered `limit(1)` made the owner of the
+    // console credential depend on insert order, so a deployment that also held
+    // throwaway tenants attached `admin` to one of those: deleting the stray
+    // tenant cascaded the account away with it, and the next boot put the row
+    // somewhere else again. Canonical name first, then age, makes the pick
+    // stable across restarts and across databases.
     let tenantId: string | undefined;
-    const tenantRows = await scope.select().from(tenants).limit(1);
+    const tenantRows = await scope
+      .select()
+      .from(tenants)
+      .orderBy(
+        sql`CASE WHEN ${tenants.name} = 'Default' THEN 0 ELSE 1 END`,
+        tenants.createdAt,
+        tenants.id,
+      )
+      .limit(1);
     const existingTenant = tenantRows[0];
     if (isRecord(existingTenant) && typeof existingTenant.id === "string") {
       tenantId = existingTenant.id;

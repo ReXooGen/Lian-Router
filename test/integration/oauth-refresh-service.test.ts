@@ -23,6 +23,14 @@ import {
 } from "../../src/providers/authentication/oauth-refresh-service";
 import { dbDescribe, testDatabaseUrl } from "../helpers/db-gate";
 
+/**
+ * Every account this file inserts hangs off this provider, so teardown can name
+ * it. `claude` was the obvious label and the wrong one: it is a real provider,
+ * and scoping cleanup to it would still delete accounts an operator configured.
+ * A fixture-only id keeps the suite's rows disjoint from real ones.
+ */
+const FIXTURE_PROVIDER_ID = "oauth-refresh-test";
+
 let pool: Pool | undefined;
 let db: NodePgDatabase<typeof schema> | undefined;
 
@@ -84,13 +92,22 @@ dbDescribe("OAuthRefreshService", () => {
     if (pool) await pool.end();
   });
 
+  /**
+   * Scoped to the fixture provider, never unqualified. `delete(providerAccounts)`
+   * with no predicate emptied the whole table — including the accounts the
+   * gateway was routing with — whenever the suite ran against a database that
+   * also served the application. The operator's Xingchi accounts disappeared
+   * that way with no action of their own.
+   */
   afterEach(async () => {
-    await requireDb().delete(providerAccounts);
+    await requireDb()
+      .delete(providerAccounts)
+      .where(eq(providerAccounts.providerId, FIXTURE_PROVIDER_ID));
   });
 
   test("does not refresh a token that is not yet within the skew window", async () => {
     const accountId = await insertAccount({
-      providerId: "claude",
+      providerId: FIXTURE_PROVIDER_ID,
       refreshToken: "refresh-1",
       expiresAt: new Date(Date.now() + 60 * 60 * 1000),
     });
@@ -107,7 +124,7 @@ dbDescribe("OAuthRefreshService", () => {
 
   test("refreshes and persists a token within the skew window", async () => {
     const accountId = await insertAccount({
-      providerId: "claude",
+      providerId: FIXTURE_PROVIDER_ID,
       refreshToken: "refresh-1",
       expiresAt: new Date(Date.now() + 60 * 1000),
     });
@@ -138,7 +155,7 @@ dbDescribe("OAuthRefreshService", () => {
   test("refreshes disabled accounts without re-enabling or clearing cooldown health state", async () => {
     const cooldownUntil = new Date(Date.now() + 15 * 60 * 1000);
     const accountId = await insertAccount({
-      providerId: "claude",
+      providerId: FIXTURE_PROVIDER_ID,
       refreshToken: "refresh-disabled",
       expiresAt: new Date(Date.now() + 60 * 1000),
       status: "disabled",
@@ -167,7 +184,7 @@ dbDescribe("OAuthRefreshService", () => {
 
   test("in-process concurrent callers share a single upstream refresh call", async () => {
     const accountId = await insertAccount({
-      providerId: "claude",
+      providerId: FIXTURE_PROVIDER_ID,
       refreshToken: "refresh-1",
       expiresAt: new Date(Date.now() + 60 * 1000),
     });
@@ -195,7 +212,7 @@ dbDescribe("OAuthRefreshService", () => {
 
   test("a definitive failure disables the account and clears the lease", async () => {
     const accountId = await insertAccount({
-      providerId: "claude",
+      providerId: FIXTURE_PROVIDER_ID,
       refreshToken: "refresh-1",
       expiresAt: new Date(Date.now() + 60 * 1000),
     });
@@ -220,7 +237,7 @@ dbDescribe("OAuthRefreshService", () => {
 
   test("a transient failure releases the lease without disabling the account", async () => {
     const accountId = await insertAccount({
-      providerId: "claude",
+      providerId: FIXTURE_PROVIDER_ID,
       refreshToken: "refresh-1",
       expiresAt: new Date(Date.now() + 60 * 1000),
     });
@@ -245,18 +262,23 @@ dbDescribe("OAuthRefreshService", () => {
 
   test("loadDueOAuthAccounts returns only active OAuth accounts within the skew window", async () => {
     const due = await insertAccount({
-      providerId: "claude",
+      providerId: FIXTURE_PROVIDER_ID,
       refreshToken: "refresh-1",
       expiresAt: new Date(Date.now() + 60 * 1000),
     });
     await insertAccount({
-      providerId: "claude",
+      providerId: FIXTURE_PROVIDER_ID,
       refreshToken: "refresh-2",
       expiresAt: new Date(Date.now() + 60 * 60 * 1000),
     });
-    await insertAccount({ providerId: "claude", refreshToken: undefined, expiresAt: undefined });
+    await insertAccount({ providerId: FIXTURE_PROVIDER_ID, refreshToken: undefined, expiresAt: undefined });
 
+    // `loadDueOAuthAccounts` is process-wide by design, so another file's
+    // accounts would join the result. The assertion is about this suite's
+    // rows: which of *these* the query considers due.
     const rows = await loadDueOAuthAccounts(requireDb());
-    expect(rows.map((r) => r.id)).toEqual([due]);
+    expect(
+      rows.filter((r) => r.providerId === FIXTURE_PROVIDER_ID).map((r) => r.id),
+    ).toEqual([due]);
   });
 });

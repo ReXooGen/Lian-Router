@@ -71,3 +71,9 @@ bun run dashboard:test
 
 Database-gated suites run when `LIANROUTER_TEST_DATABASE_URL` points at an
 isolated database; otherwise they skip and report the reason.
+
+That database's name must end in `_test` (`lianrouter_test`). A URL naming
+anything else is refused before a single query runs, because the suites create
+and delete tenants and console accounts: pointed at the database the gateway is
+using, they delete the operator's own `admin` row and the console stops
+accepting the password it was configured with.

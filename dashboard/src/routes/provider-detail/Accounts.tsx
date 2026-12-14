@@ -35,7 +35,7 @@ import {
   useRecoverAccount,
   useUpdateProviderAccount,
 } from "../../lib/hooks/providers";
-import { useRefreshAccountQuota } from "../../lib/hooks/quota";
+import { useImportXingchiAccountsBatch, useRefreshAccountQuota } from "../../lib/hooks/quota";
 import { useNetworkPools } from "../../lib/hooks/network";
 import { getErrorMessage } from "../../lib/helpers";
 import { queryKeys } from "../../lib/query-keys";
@@ -44,6 +44,10 @@ import {
   parseCredentialBatch,
   type ParsedCredentialEntry,
 } from "../../lib/credential-extract";
+import {
+  isCompleteXingchiEntry,
+  parseXingchiCredentialBatch,
+} from "../../lib/xingchi-batch-credentials";
 import { formatResetDistance } from "../../lib/quota-formatters";
 import { downloadTextFile } from "../../lib/download";
 import { networkPoolLabel } from "../../lib/network-pool-label";
@@ -1125,18 +1129,40 @@ export function AddAccountModal({
   // to an explicit `networkPoolId: null`, which is the server's own default.
   const egressRequest = accountEgressPatch(egress);
 
-  const entries = parseCredentialBatch(secret);
-  const isBatch = entries.length > 1;
+  const batchImport = useImportXingchiAccountsBatch();
+  // Xingchi is the one provider whose account is a triple, not a secret: the
+  // `sk-` key routes inference, while quota and the daily check-in answer 401
+  // without the dashboard session. A paste there is therefore parsed as
+  // key + access + refresh and imported through the batch route, which
+  // validates each session and binds it in the same write. Every other provider
+  // keeps the generic single-or-batch credential path.
+  const isXingchi = providerId === "xingchi";
+  const xingchiEntries = isXingchi ? parseXingchiCredentialBatch(secret) : [];
+  const entries = isXingchi ? [] : parseCredentialBatch(secret);
+  const isBatch = entries.length > 1 || xingchiEntries.length > 1;
   const singleEntry = entries.length === 1 ? entries[0] : undefined;
   const isOAuthDetected = singleEntry?.kind === "oauth";
   const existingNames = accounts.map((account) => account.label);
   const batchNames = isBatch ? assignAccountNames(entries, providerId, existingNames) : [];
-  const submitting = create.isPending || batchSubmitting;
+  const submitting = create.isPending || batchSubmitting || batchImport.isPending;
+  const pastedCount = isXingchi ? xingchiEntries.length : entries.length;
+  const sessionsMissing = xingchiEntries.filter((entry) => !isCompleteXingchiEntry(entry)).length;
 
   const handlePaste = async () => {
     try {
       const text = await navigator.clipboard.readText();
       setSecret(text);
+      if (isXingchi) {
+        const parsed = parseXingchiCredentialBatch(text);
+        const complete = parsed.filter(isCompleteXingchiEntry).length;
+        toast.success(
+          "Pasted from clipboard",
+          parsed.length === 0
+            ? "No Xingchi credentials found in that paste"
+            : `${parsed.length} account${parsed.length === 1 ? "" : "s"} · ${complete} with session`,
+        );
+        return;
+      }
       const parsed = parseCredentialBatch(text);
       if (parsed.length > 1) {
         toast.success("Pasted from clipboard", `Detected ${parsed.length} credentials`);
@@ -1152,7 +1178,50 @@ export function AddAccountModal({
     }
   };
 
+  const submitXingchiBatch = async () => {
+    if (xingchiEntries.length === 0) return;
+    try {
+      const result = await batchImport.mutateAsync({
+        accounts: xingchiEntries.map((entry, index) => ({
+          apiKey: entry.apiKey,
+          ...(entry.accessToken !== undefined ? { accessToken: entry.accessToken } : {}),
+          ...(entry.refreshToken !== undefined ? { refreshToken: entry.refreshToken } : {}),
+          label: entry.identity ?? (label.trim() || `xingchi-${index + 1}`),
+        })),
+      });
+      const skipped = result.duplicates + result.failed;
+      if (result.imported > 0) {
+        toast.success(
+          `${result.imported} account${result.imported === 1 ? "" : "s"} added`,
+          [
+            skipped > 0 ? `${skipped} skipped` : null,
+            result.sessionRejected > 0
+              ? `${result.sessionRejected} without a usable session`
+              : null,
+          ].filter((part): part is string => part !== null).join(" · ") || undefined,
+        );
+      }
+      const problems = result.rows.filter((row) => row.reason !== undefined);
+      if (problems.length > 0) {
+        toast.error(
+          `${problems.length} account${problems.length === 1 ? "" : "s"} need attention`,
+          problems.slice(0, 3).map((row) => `${row.label}: ${row.reason}`).join("\n"),
+        );
+      }
+      if (result.failed === 0) onClose();
+    } catch (err) {
+      toast.error(
+        "Batch import failed",
+        (err as { message?: string }).message ?? "The accounts could not be imported",
+      );
+    }
+  };
+
   const handleSubmit = async () => {
+    if (isXingchi) {
+      await submitXingchiBatch();
+      return;
+    }
     if (entries.length === 0) return;
     if (entries.length === 1) {
       const entry = entries[0] as ParsedCredentialEntry;
@@ -1222,7 +1291,12 @@ export function AddAccountModal({
   };
 
   return (
-    <Dialog open={true} onClose={onClose} title="Add Account (API key / JSON)" width={560}>
+    <Dialog
+      open={true}
+      onClose={onClose}
+      title={isXingchi ? "Add Xingchi accounts (key + session)" : "Add Account (API key / JSON)"}
+      width={560}
+    >
       <div
         style={{
           display: "flex",
@@ -1259,7 +1333,7 @@ export function AddAccountModal({
             </Inline>
           </div>
         ) : null}
-        {!isBatch && (
+        {!isBatch && !isXingchi && (
           <Input
             label="Account label (optional)"
             value={label}
@@ -1267,7 +1341,15 @@ export function AddAccountModal({
             placeholder={singleEntry?.identity ?? `${providerId} account`}
           />
         )}
-        <Stack gap="4px">
+        {isXingchi ? (
+          <span style={{ fontSize: "11.5px", color: "var(--text-secondary)", lineHeight: 1.5 }}>
+            Paste one block per account: <code>api_key</code>, <code>access_token</code> and
+            <code> refresh_token</code>. The export the signup runner writes, a JSON array of those
+            three fields, or bare keys all parse. Each session is validated against the vendor and
+            bound to its key, so quota and the daily check-in work immediately.
+          </span>
+        ) : null}
+        <Stack gap="4px" style={isXingchi ? { display: "none" } : undefined}>
           <Select
             id="add-account-egress"
             label="Egress"
@@ -1294,9 +1376,18 @@ export function AddAccountModal({
             }}
           >
             <label style={{ fontSize: "12px", fontWeight: 600, color: "var(--text-secondary)" }}>
-              API key, OAuth token, or exported JSON — one or many
+              {isXingchi
+                ? "api_key + access_token + refresh_token — one block per account"
+                : "API key, OAuth token, or exported JSON — one or many"}
             </label>
-            {isBatch ? (
+            {isXingchi ? (
+              xingchiEntries.length > 0 ? (
+                <Badge tone={sessionsMissing > 0 ? "warn" : "accent"}>
+                  Detected: {xingchiEntries.length} account{xingchiEntries.length === 1 ? "" : "s"}
+                  {sessionsMissing > 0 ? ` · ${sessionsMissing} key-only` : ""}
+                </Badge>
+              ) : null
+            ) : isBatch ? (
               <Badge tone="accent">Detected: {entries.length} accounts</Badge>
             ) : (
               singleEntry && (
@@ -1311,7 +1402,9 @@ export function AddAccountModal({
             <textarea
               value={secret}
               onChange={(event) => setSecret(event.target.value)}
-              placeholder="Paste one credential, or many — one per line, a JSON array, or newline-delimited OAuth exports. Kind and account naming are detected automatically…"
+              placeholder={isXingchi
+                ? "api_key: sk-…\naccess_token: eyJ…\nrefresh_token: rt_…\n\n(repeat per account — blank lines optional)"
+                : "Paste one credential, or many — one per line, a JSON array, or newline-delimited OAuth exports. Kind and account naming are detected automatically…"}
               rows={6}
               spellCheck={false}
               style={{
@@ -1339,7 +1432,47 @@ export function AddAccountModal({
             </Button>
           </Inline>
         </Stack>
-        {isBatch && (
+        {isXingchi && xingchiEntries.length > 0 && (
+          <div
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              gap: "4px",
+              maxHeight: "150px",
+              overflowY: "auto",
+              borderRadius: "10px",
+              border: "1px solid var(--inner-border)",
+              background: "var(--surface-2)",
+              padding: "8px 10px",
+            }}
+          >
+            {xingchiEntries.map((entry, index) => (
+              // eslint-disable-next-line react/no-array-index-key
+              <div
+                key={index}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: "8px",
+                  fontSize: "11.5px",
+                }}
+              >
+                <span className="truncate" style={{ minWidth: 0 }}>
+                  {entry.identity ?? `${entry.apiKey.slice(0, 10)}…${entry.apiKey.slice(-6)}`}
+                </span>
+                <Badge tone={isCompleteXingchiEntry(entry) ? "accent" : "warn"}>
+                  {isCompleteXingchiEntry(entry)
+                    ? entry.refreshToken === undefined
+                      ? "Session (no refresh)"
+                      : "Key + session"
+                    : "Key only"}
+                </Badge>
+              </div>
+            ))}
+          </div>
+        )}
+        {!isXingchi && isBatch && (
           <div
             style={{
               display: "flex",
@@ -1382,13 +1515,13 @@ export function AddAccountModal({
           <Button
             size="sm"
             variant="primary"
-            disabled={submitting || entries.length === 0}
+            disabled={submitting || pastedCount === 0}
             onClick={() => void handleSubmit()}
           >
             {submitting
               ? "Connecting..."
-              : isBatch
-                ? `Add ${entries.length} Accounts`
+              : pastedCount > 1
+                ? `Add ${pastedCount} Accounts`
                 : "Add Account"}
           </Button>
         </Inline>

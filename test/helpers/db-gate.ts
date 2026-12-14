@@ -35,9 +35,38 @@ import { createDefaultProviderRegistry } from "../../src/providers/default-regis
  * already in its ledger under a cross-process advisory lock, and the seeders
  * upsert — so a warm database is reconciled rather than rebuilt, and parallel
  * test files converge instead of racing.
+ *
+ * Isolation also needs a *refusal*, not just a route. Pointing the variable at
+ * the database the running gateway uses ran the suites against real data: they
+ * created their fixture tenants beside the operator's, and the auth suites'
+ * `delete(consoleUsers).where(username = 'admin')` removed the one row the
+ * console signs in with. Every later login answered 401 `Invalid credentials`,
+ * five attempts tripped the IP guard, and the console sat locked for an hour on
+ * a password nobody had changed. A URL naming a database that is not marked as
+ * a test database is therefore a hard error — the suites must not be able to
+ * reach the deployment they are testing.
  */
 
 const url = process.env.LIANROUTER_TEST_DATABASE_URL?.trim();
+
+if (url !== undefined) {
+  // The path of a Postgres URL is the database name. A bare host reads as an
+  // empty name, and an unparseable URL as `undefined`; both are refused below
+  // rather than treated as "no database configured".
+  let databaseName: string | undefined;
+  try {
+    databaseName = decodeURIComponent(new URL(url).pathname.replace(/^\//, ""));
+  } catch {
+    databaseName = undefined;
+  }
+  if (databaseName === undefined || !/(^|_)test$/.test(databaseName)) {
+    throw new Error(
+      `LIANROUTER_TEST_DATABASE_URL names ${JSON.stringify(databaseName ?? url)}, which is not ` +
+        `a test database. Refusing to run DB suites against it: point the variable at a database ` +
+        `whose name ends in "_test" (e.g. postgres://postgres:<password>@localhost:5432/lianrouter_test).`,
+    );
+  }
+}
 
 if (!url) {
   console.info(

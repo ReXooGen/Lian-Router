@@ -158,15 +158,22 @@ dbDescribe("single-password console login", () => {
   /**
    * The gate signs in as one fixed username, and `console_users.username` is
    * unique — so a leftover row from the previous test is the only thing that
-   * can make the next one fail. Clear the identity between tests rather than
-   * inventing per-test usernames the gate cannot use.
+   * can make the next one fail. Clear *this suite's* identities between tests
+   * rather than inventing per-test usernames the gate cannot use.
+   *
+   * Scoped to `createdUserIds`, never `where(username = 'admin')`. That
+   * unscoped delete removed whichever `admin` row the database held — on a
+   * database shared with a running gateway, that is the operator's own console
+   * account, and the suites ran against one when the test URL was pointed at
+   * the deployment. Deleting it left every login answering 401 and the console
+   * locked out on a password nobody had changed. The suite may only remove rows
+   * it created.
    */
   beforeEach(async () => {
     for (const userId of createdUserIds.splice(0)) {
       await db.delete(consoleSessions).where(eq(consoleSessions.userId, userId));
       await db.delete(consoleUsers).where(eq(consoleUsers.id, userId));
     }
-    await db.delete(consoleUsers).where(eq(consoleUsers.username, "admin"));
     for (const tenantId of createdTenantIds.splice(0)) {
       await db.delete(tenants).where(eq(tenants.id, tenantId));
     }
