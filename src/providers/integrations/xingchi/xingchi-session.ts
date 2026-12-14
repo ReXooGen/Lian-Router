@@ -297,17 +297,49 @@ export async function refreshAccount(
   });
 }
 
+/**
+ * Why a profile read produced no profile.
+ *
+ * "The vendor refused this token" and "the vendor never answered" look the same
+ * to a caller that only sees `null`, but they mean opposite things to the
+ * operator: one sends them to re-link a perfectly good session, the other says
+ * try again later. The distinction also decides whether a transport error is
+ * allowed to escape; it never is.
+ */
+export type ProfileRead =
+  | { readonly kind: "ok"; readonly data: Record<string, unknown> }
+  | { readonly kind: "rejected" }
+  | { readonly kind: "unreachable" };
+
+export async function readProfileOutcome(
+  access: string,
+  fetcher: typeof fetch = fetch,
+): Promise<ProfileRead> {
+  let res: Response;
+  try {
+    res = await fetcher(`${XINGCHI_BASE}/api/v1/user/profile`, {
+      headers: { authorization: `Bearer ${access}`, accept: "application/json" },
+      signal: AbortSignal.timeout(REFRESH_TIMEOUT_MS),
+    });
+  } catch {
+    return { kind: "unreachable" };
+  }
+  if (!res.ok) return { kind: "rejected" };
+  try {
+    const body = (await res.json()) as Record<string, unknown>;
+    const data = (body["data"] ?? null) as Record<string, unknown> | null;
+    return data === null ? { kind: "rejected" } : { kind: "ok", data };
+  } catch {
+    return { kind: "unreachable" };
+  }
+}
+
 export async function readProfile(
   access: string,
   fetcher: typeof fetch = fetch,
 ): Promise<Record<string, unknown> | null> {
-  const res = await fetcher(`${XINGCHI_BASE}/api/v1/user/profile`, {
-    headers: { authorization: `Bearer ${access}`, accept: "application/json" },
-    signal: AbortSignal.timeout(REFRESH_TIMEOUT_MS),
-  });
-  if (!res.ok) return null;
-  const body = (await res.json()) as Record<string, unknown>;
-  return (body["data"] ?? null) as Record<string, unknown> | null;
+  const outcome = await readProfileOutcome(access, fetcher);
+  return outcome.kind === "ok" ? outcome.data : null;
 }
 
 export async function readCheckinState(

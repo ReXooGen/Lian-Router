@@ -15,12 +15,13 @@ import {
   type XingchiBrowserErrorCode,
   type XingchiLoginStep,
 } from "./xingchi-browser-login";
-import { readProfile } from "./xingchi-session";
+import { readProfileOutcome } from "./xingchi-session";
 
 export type XingchiLinkErrorCode =
   | "invalid_token"
   | "token_expired"
   | "profile_rejected"
+  | "profile_unreachable"
   | "email_mismatch"
   | "not_found"
   | "invalid_request"
@@ -97,14 +98,25 @@ export async function validateAccessToken(
 ): Promise<XingchiValidateResult> {
   const check = inspectAccessToken(accessToken);
   if (!check.ok) return check;
-  const profile = await readProfile(accessToken.trim(), fetcher);
-  if (profile === null) {
+  const read = await readProfileOutcome(accessToken.trim(), fetcher);
+  if (read.kind === "unreachable") {
+    // Not a bad paste and not a revoked session: the vendor never answered, so
+    // callers must treat this as retryable instead of asking the operator to
+    // re-link a token that is probably fine.
+    return {
+      ok: false,
+      code: "profile_unreachable",
+      error: "the vendor could not be reached; this key was stored without a session",
+    };
+  }
+  if (read.kind === "rejected") {
     return {
       ok: false,
       code: "profile_rejected",
       error: "the vendor did not accept this token",
     };
   }
+  const profile = read.data;
   const email = typeof profile["email"] === "string" ? profile["email"] : check.token.email;
   if (email === null) {
     return { ok: false, code: "profile_rejected", error: "the profile carries no email" };

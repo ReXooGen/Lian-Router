@@ -18,6 +18,7 @@ interface HarnessOptions {
   readonly saveFails?: boolean;
   readonly createFails?: (label: string) => Error | undefined;
   readonly syncFails?: boolean;
+  readonly vendorTimeout?: boolean;
 }
 
 function harness(options: HarnessOptions = {}) {
@@ -47,6 +48,9 @@ function harness(options: HarnessOptions = {}) {
       fetcher: Object.assign(async (input: Parameters<typeof fetch>[0]) => {
         const url = String(input);
         if (url.endsWith("/user/profile")) {
+          // An unreachable vendor throws from the transport, not from a status:
+          // this is the shape that used to escape the per-row handling.
+          if (options.vendorTimeout === true) throw new DOMException("The operation timed out.", "TimeoutError");
           return options.profileRejects === true
             ? new Response("nope", { status: 401 })
             : Response.json({ code: 0, data: { email: "person@example.com", role: "user" } });
@@ -187,4 +191,22 @@ test("a masked key and an unknown field are both rejected", async () => {
   expect((await masked.app.handle(post({ accounts: [{ apiKey: "sk-****masked****" }] }))).status).toBe(400);
   expect((await masked.app.handle(post({ accounts: [{ apiKey: API_KEY, api_key: API_KEY }] }))).status).toBe(400);
   expect(masked.created).toHaveLength(0);
+});
+
+test("an unreachable vendor stores the key instead of failing the batch", async () => {
+  const h = harness({ vendorTimeout: true });
+  const response = await h.app.handle(post({
+    accounts: [
+      { apiKey: API_KEY, accessToken: accessToken("person@example.com"), refreshToken: "rt-1" },
+      { apiKey: `sk-${"e".repeat(64)}`, accessToken: accessToken("other@example.com") },
+    ],
+  }));
+  const dto = await response.json() as { imported: number; failed: number; sessionRejected: number; rows: Array<{ status: string; reason?: string }> };
+  expect(response.status).toBe(200);
+  expect(dto.imported).toBe(2);
+  expect(dto.failed).toBe(0);
+  expect(dto.sessionRejected).toBe(2);
+  expect(dto.rows[0]?.reason).toContain("could not be reached");
+  expect(h.created).toHaveLength(2);
+  expect(h.saved).toEqual([]);
 });

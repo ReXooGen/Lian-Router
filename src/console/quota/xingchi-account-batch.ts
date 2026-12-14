@@ -136,7 +136,20 @@ export async function importXingchiAccountBatch(
     let email: string | undefined;
     let rejection: string | undefined;
     if (entry.accessToken !== undefined) {
-      const checked = await validateAccessToken(entry.accessToken, entry.refreshToken ?? null, deps.fetcher ?? fetch);
+      // Validation is an enhancement, not the import: the key itself already
+      // routes inference. Anything the vendor side throws (timeout, refused
+      // connection, a body that is not JSON) is reported as an unlinked session
+      // for this row, so one unreachable moment cannot fail the other nine.
+      let checked: Awaited<ReturnType<typeof validateAccessToken>>;
+      try {
+        checked = await validateAccessToken(entry.accessToken, entry.refreshToken ?? null, deps.fetcher ?? fetch);
+      } catch {
+        checked = {
+          ok: false,
+          code: "profile_rejected",
+          error: "the vendor could not be reached; this key was stored without a session",
+        };
+      }
       if (checked.ok) {
         try {
           const saved = await deps.vendorSessions.save(deps.tenantId, checked.session);
