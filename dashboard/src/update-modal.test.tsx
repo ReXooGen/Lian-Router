@@ -259,13 +259,16 @@ describe("update modal", () => {
     expect(markup).not.toContain("up to date");
   });
 
-  test("a gateway without a launcher renders no update control at all", () => {
-    // A server deployment polls the gateway from a browser; there is nothing to
-    // install from here, so the control must not exist rather than be disabled.
+  test("a gateway without a launcher keeps the build label and drops the control", () => {
+    // A server deployment is polled from a browser; there is nothing to install
+    // from here, so the control must not exist rather than be disabled, but the
+    // version it runs is still worth showing.
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     client.setQueryData(queryKeys.update.status, statusWith({ launcher: false, available: false, latest: null }));
     const markup = renderToStaticMarkup(<QueryClientProvider client={client}><VersionUpdateControl /></QueryClientProvider>);
-    expect(markup).toBe("");
+    expect(markup).toContain("v2.0.0");
+    expect(markup).not.toContain("Check for update");
+    expect(markup).not.toContain("<button");
   });
 
   test("a discovered release offers Update without opening an install dialog", () => {
