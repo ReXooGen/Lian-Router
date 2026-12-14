@@ -9,7 +9,7 @@ import { ReleaseNotes } from "./ReleaseNotes";
 import { UpdateModal } from "./UpdateModal";
 
 /** Mounted only inside the console's QueryClient provider. */
-export function VersionUpdateControl(): ReactElement {
+export function VersionUpdateControl(): ReactElement | null {
   const statusQuery = useUpdateStatus();
   const check = useCheckUpdate();
   const status = statusQuery.data;
@@ -30,6 +30,13 @@ export function VersionUpdateControl(): ReactElement {
     ? "Up to date with the latest checked release."
     : "No compatible update available in the latest check."
     : "Check GitHub for a newer release";
+
+  // A gateway served over HTTP has no launcher to install anything: the update
+  // control belongs to the desktop install, and showing "Check for update" on a
+  // server only offers a button whose install path ends in a terminal command.
+  // Undefined status means the check has not answered yet, so nothing renders
+  // until the surface is known rather than flashing a control that disappears.
+  if (status?.launcher !== true) return null;
 
   const cancelClose = (): void => {
     clearTimeout(closeTimer.current);

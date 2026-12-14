@@ -249,16 +249,23 @@ describe("update modal", () => {
     expect(markup).toContain("https://github.com/ReXooGen/Lian-Router/releases");
   });
 
-  test("idle and manual installs keep a check control beside the live version", () => {
-    for (const launcher of [true, false]) {
-      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-      client.setQueryData(queryKeys.update.status, statusWith({ launcher, available: false, latest: null }));
-      const markup = renderToStaticMarkup(<QueryClientProvider client={client}><VersionUpdateControl /></QueryClientProvider>);
-      expect(markup).toContain("v2.0.0");
-      expect(markup).toContain(">Check for update</span>");
-      expect(markup).not.toContain("disabled=\"\"");
-      expect(markup).not.toContain("up to date");
-    }
+  test("a launcher install keeps a check control beside the live version", () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(queryKeys.update.status, statusWith({ launcher: true, available: false, latest: null }));
+    const markup = renderToStaticMarkup(<QueryClientProvider client={client}><VersionUpdateControl /></QueryClientProvider>);
+    expect(markup).toContain("v2.0.0");
+    expect(markup).toContain(">Check for update</span>");
+    expect(markup).not.toContain("disabled=\"\"");
+    expect(markup).not.toContain("up to date");
+  });
+
+  test("a gateway without a launcher renders no update control at all", () => {
+    // A server deployment polls the gateway from a browser; there is nothing to
+    // install from here, so the control must not exist rather than be disabled.
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(queryKeys.update.status, statusWith({ launcher: false, available: false, latest: null }));
+    const markup = renderToStaticMarkup(<QueryClientProvider client={client}><VersionUpdateControl /></QueryClientProvider>);
+    expect(markup).toBe("");
   });
 
   test("a discovered release offers Update without opening an install dialog", () => {
