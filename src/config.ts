@@ -105,6 +105,8 @@ export const CONFIG_SPEC = {
    * falls back to the per-user login.
    */
   LIANROUTER_CONSOLE_PASSWORD: { kind: "optional-text" },
+  /** Explicit opt-in to owner-bound manual Xingchi browser control. */
+  LIANROUTER_XINGCHI_REMOTE_BROWSER_LOGIN: { kind: "text", default: "false" },
   LIANROUTER_SERVER_MAX_BODY_BYTES: {
     kind: "int",
     default: 8 * 1024 * 1024,
@@ -296,6 +298,15 @@ export function resolveHost(): string {
 /** Resolves the dashboard static asset directory. */
 export function resolveDashboardDist(): string {
   return readText("DASHBOARD_DIST", CONFIG_SPEC.DASHBOARD_DIST);
+}
+
+/** Remote browser onboarding is deliberately opt-in and accepts only true/1. */
+export function resolveXingchiRemoteBrowserLogin(): boolean {
+  const value = readText(
+    "LIANROUTER_XINGCHI_REMOTE_BROWSER_LOGIN",
+    CONFIG_SPEC.LIANROUTER_XINGCHI_REMOTE_BROWSER_LOGIN,
+  );
+  return value.trim().toLowerCase() === "true" || value.trim() === "1";
 }
 
 /**

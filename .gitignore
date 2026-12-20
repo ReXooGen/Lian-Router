@@ -68,3 +68,11 @@ lianrouter-backup-*.json
 # project code: committing one publishes a private egress list.
 proxy-pool-paste.txt
 AGENTS.md.bak*
+
+# Agent scratch worktrees: full checkouts and build artefacts created under
+# dot-prefixed temp directories during provider investigations. Never project
+# code, and `git add -A` would otherwise stage gigabytes of binaries.
+.freepi-*/
+.openminds-*/
+.astra-source-*/
+.incoming-batch/

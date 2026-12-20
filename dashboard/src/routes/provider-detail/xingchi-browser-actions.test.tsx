@@ -7,12 +7,23 @@ import {
 } from "./xingchi-browser-actions";
 import type { XingchiKeyCreationCapability } from "../../../../src/console/quota/xingchi-key-creation-contracts";
 
-type CapabilitySlice = Pick<XingchiKeyCreationCapability, "browserAvailable" | "localOnly">;
+type CapabilitySlice = Pick<
+  XingchiKeyCreationCapability,
+  "browserAvailable" | "localOnly" | "remoteBrowserEnabled"
+>;
 
 /** What the shared capability cache still holds after visiting the xingchi page. */
 const WARM_CAPABILITY: CapabilitySlice = {
   browserAvailable: true,
   localOnly: true,
+  remoteBrowserEnabled: false,
+};
+
+/** The VPS shape: server-side remote browser, no local Chrome. */
+const REMOTE_CAPABILITY: CapabilitySlice = {
+  browserAvailable: true,
+  localOnly: false,
+  remoteBrowserEnabled: true,
 };
 
 const NOOP = () => undefined;
@@ -40,9 +51,13 @@ describe("xingchi browser action gate", () => {
     expect(html).toContain("Register Account");
   });
 
-  test("the login button points at the local Chrome window", () => {
-    const html = renderActions("xingchi", WARM_CAPABILITY);
-    expect(html).toContain("Open a visible Chrome window");
+  test("renders for the remote-browser capability (VPS mode)", () => {
+    expect(showsXingchiBrowserActions("xingchi", REMOTE_CAPABILITY)).toBe(true);
+
+    const html = renderActions("xingchi", REMOTE_CAPABILITY);
+    expect(html).toContain("Login with browser");
+    expect(html).toContain("Register Account");
+    expect(html).toContain("running on this server");
   });
 
   test("never renders for another provider, even with a warm capability cache", () => {
@@ -51,6 +66,7 @@ describe("xingchi browser action gate", () => {
     // the buttons must not come back on an unrelated provider page.
     for (const providerId of ["openai", "anthropic", "grok", "autoclaw", "antigravity", ""]) {
       expect(showsXingchiBrowserActions(providerId, WARM_CAPABILITY)).toBe(false);
+      expect(showsXingchiBrowserActions(providerId, REMOTE_CAPABILITY)).toBe(false);
 
       const html = renderActions(providerId, WARM_CAPABILITY);
       expect(html).not.toContain("Login with browser");
@@ -60,11 +76,8 @@ describe("xingchi browser action gate", () => {
 
   test("hides when the capability is missing or incomplete", () => {
     expect(showsXingchiBrowserActions("xingchi", undefined)).toBe(false);
-    expect(showsXingchiBrowserActions("xingchi", { browserAvailable: false, localOnly: true })).toBe(false);
-    // A non-local capability cannot open a browser this build can drive.
-    expect(
-      showsXingchiBrowserActions("xingchi", { browserAvailable: true, localOnly: false as true }),
-    ).toBe(false);
+    expect(showsXingchiBrowserActions("xingchi", { browserAvailable: false, localOnly: true, remoteBrowserEnabled: false })).toBe(false);
+    expect(showsXingchiBrowserActions("xingchi", { browserAvailable: true, localOnly: false, remoteBrowserEnabled: false })).toBe(false);
 
     expect(renderActions("xingchi", undefined)).not.toContain("Login with browser");
     expect(renderActions("xingchi", undefined)).not.toContain("Register Account");

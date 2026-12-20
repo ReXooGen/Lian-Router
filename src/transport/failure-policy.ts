@@ -455,6 +455,17 @@ const MODEL_SCOPED_DENIAL_CODES: Readonly<Record<string, true>> = { client_not_a
 const XINGCHI_CLIENT_POLICY_PHRASES = /仅支持编程客户端使用|第三方聊天客户端暂不支持/i;
 
 /**
+ * Prose that refuses an attached modality rather than the credential.
+ *
+ * The account may serve every text model it is entitled to; it just cannot
+ * accept this part. Kept provider-neutral because more than one host words it
+ * this way, and the alternative — a per-provider phrase list — drifts the
+ * moment a second vendor answers the same way.
+ */
+const CAPABILITY_DENIAL_PHRASES =
+  /image input (?:is )?not (?:available|supported)|(?:does|do) not support (?:image|vision)|unsupported (?:image|vision|modality)|(?:image|vision) (?:is )?not (?:available|enabled)/i;
+
+/**
  * Whether this provider's quota is keyed on the source address rather than a
  * credential.
  *
@@ -625,6 +636,16 @@ export async function mapUpstreamHttpError(
   // `providerStatus` below keeps the literal upstream status for diagnostics.
   const contextLength = isContextLengthFailure(parsedBody);
   const channelVerification = isChannelVerificationFailure(parsedBody, response.status);
+  // A refusal of *media*, not of the credential. FreePi CLI answers a request
+  // carrying an image with HTTP 403 `type=authentication_failed` and the
+  // sentence "image input is not available for this account" — the status says
+  // auth, the body says capability. Read as credential evidence, that one
+  // image disabled an account that serves every text model fine, and the
+  // operator lost the whole account to a per-request shape mismatch. Matched on
+  // prose because these hosts put no stable code in the body.
+  const capabilityDenial =
+    (response.status === 400 || response.status === 403) &&
+    CAPABILITY_DENIAL_PHRASES.test(extractUpstreamMessage(parsedBody ?? text));
   const xingchiClientPolicyDenial =
     response.status === 403 &&
     providerId.trim().toLowerCase() === "xingchi" &&
@@ -637,14 +658,19 @@ export async function mapUpstreamHttpError(
   // must be allowed to try it. Every other 404 keeps `invalid_request`.
   const modelNotFound =
     response.status === 404 && isModelNotFoundFailure(parsedBody ?? text);
-  const code: GatewayErrorCode = channelVerification
-    ? "invalid_request"
-    : contextLength
-      ? "context_length_exceeded"
-      : modelNotFound
-        ? "model_not_found"
-        : statusToGatewayErrorCode(response.status);
-  const status = contextLength ? 413 : response.status;
+  const code: GatewayErrorCode = capabilityDenial
+    ? "capability_unsupported"
+    : channelVerification
+      ? "invalid_request"
+      : contextLength
+        ? "context_length_exceeded"
+        : modelNotFound
+          ? "model_not_found"
+          : statusToGatewayErrorCode(response.status);
+  // 400, not the upstream 403: the request shape was wrong for this route, and
+  // the planner degrades the media part and re-plans. Reporting 403 told the
+  // client its credential was rejected and invited a byte-identical retry.
+  const status = capabilityDenial ? 400 : contextLength ? 413 : response.status;
   const extracted = extractUpstreamMessage(parsedBody ?? text);
   // Parsed before the message because the free-tier text states the cooldown
   // the gateway is about to apply; deriving it twice would let the two drift.
@@ -683,7 +709,9 @@ export async function mapUpstreamHttpError(
     ...(retryAfterMs === null || retryAfterMs === undefined ? {} : { retryAfterMs }),
     ...(response.status === 429 ? { rateLimitScope } : {}),
     ...(freeTierAllowanceExhausted ? { freeTierAllowanceExhausted: true } : {}),
-    ...(response.status === 401 || (response.status === 403 && !structuredClientDenial)
+    ...(capabilityDenial ? { capability: "image" } : {}),
+    ...(response.status === 401 ||
+    (response.status === 403 && !structuredClientDenial && !capabilityDenial)
       ? { credentialEvidence: true }
       : {}),
     ...(xingchiClientPolicyDenial ? { clientPolicyDenial: true } : {}),

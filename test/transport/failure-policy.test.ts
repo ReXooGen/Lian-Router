@@ -337,6 +337,36 @@ describe("mapUpstreamHttpError credential evidence", () => {
     expect(classifyUpstreamFailure(error)).toMatchObject({ retryable: false, mutatesAccount: false, scope: "provider" });
   });
 
+  test("a refused image input is a capability denial, not a rejected credential", async () => {
+    // FreePi CLI's real body: the 403 status and `type` both read as auth, but
+    // the sentence names the modality. Treated as credential evidence, one
+    // image-carrying request disabled an account that serves every text model
+    // it is entitled to.
+    const error = await captured(403, {
+      error: {
+        message: "image input is not available for this account",
+        type: "authentication_failed",
+      },
+    });
+    expect(error).toMatchObject({ code: "capability_unsupported", status: 400 });
+    expect((error as GatewayError).details).toMatchObject({ capability: "image" });
+    expect((error as GatewayError).details.credentialEvidence).not.toBe(true);
+    expect(classifyUpstreamFailure(error)).toMatchObject({ mutatesAccount: false });
+  });
+
+  test("capability-denial prose is matched on the message, not the provider id", async () => {
+    // The same refusal on a host with no per-client policy phrase list.
+    const error = await mapUpstreamHttpError(
+      respond(400, { error: { message: "This model does not support image input" } }),
+      "freepi-cli",
+    ).then(
+      () => undefined,
+      (caught: unknown) => caught,
+    );
+    expect(error).toMatchObject({ code: "capability_unsupported", status: 400 });
+    expect((error as GatewayError).details.credentialEvidence).not.toBe(true);
+  });
+
   test("ordinary Xingchi invalid-key 403 keeps credential evidence", async () => {
     const error = await captured(403, {
       error: { code: "invalid_api_key", message: "Incorrect API key provided" },

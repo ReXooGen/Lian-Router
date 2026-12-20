@@ -179,14 +179,16 @@ async function startReady(app: Elysia) {
   await ready(app, start.flowId);
   return start.flowId;
 }
-test("trusted peer fails closed despite spoofed forwarded headers", async () => {
+test("browser flow creation requires dashboard write and either loopback or explicit remote opt-in", async () => {
+  const denied = harness({ accessResolver: () => ({ ...access, scopes: ["dashboard:read"] }) });
+  expect((await denied.app.handle(flowRequest("", { method: "POST", body: JSON.stringify({ mode: "login" }) }))).status).toBe(403);
   for (const peer of [null, "198.51.100.1"]) {
-    const {app} = harness({resolvePeerAddress:()=>peer});
-    const response = await app.handle(flowRequest("/capabilities", {headers:{"x-forwarded-for":"127.0.0.1",host:"localhost"}}));
+    const { app } = harness({ resolvePeerAddress: () => peer });
+    const response = await app.handle(flowRequest("", { method: "POST", headers: { "x-forwarded-for": "127.0.0.1", host: "localhost" }, body: JSON.stringify({ mode: "login" }) }));
     expect(response.status).toBe(403);
   }
-  for(const peer of ["127.1.2.3", "::1", "::ffff:127.0.0.1", "::ffff:7f00:1"]) {
-    expect((await harness({resolvePeerAddress:()=>peer}).app.handle(flowRequest("/capabilities"))).status).toBe(200);
+  for (const peer of ["127.1.2.3", "::1", "::ffff:127.0.0.1", "::ffff:7f00:1"]) {
+    expect((await harness({ resolvePeerAddress: () => peer, accessResolver: () => ({ ...access, admissionIdentity: `console-${peer}` }) }).app.handle(flowRequest("", { method: "POST", body: JSON.stringify({ mode: "login" }) }))).status).toBe(201);
   }
 });
 test("concurrent create and completed retry issue exactly one vendor POST", async () => {
@@ -313,6 +315,169 @@ test("foreign reconnect never launches browser and pending reconnect blocks loca
  await app.handle(flowRequest("",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({mode:"reconnect",vendorSessionId:"identity-a"})}));
  await new Promise(resolve=>setTimeout(resolve,1));expect(launches).toBe(1);
  const response=await app.handle(new Request("http://localhost/quota/xingchi-vendor-sessions/identity-a",{method:"DELETE"}));expect(response.status).toBe(409);expect(deletes).toBe(0);
+});
+
+
+test("public tenant-owned saved session actions stay available while browser flows fail closed", async () => {
+  let deletes = 0;
+  const sessions = {
+    save: async () => account as never,
+    reconnect: async () => null,
+    delete: async (tenantId: string, id: string) => {
+      if (tenantId !== "tenant-a" || id !== "identity-a") return false;
+      deletes++;
+      return true;
+    },
+    list: async () => [{ id: "identity-a", email: "person@example.com", status: "connected" as const, connectedAt: "2026-01-01T00:00:00.000Z" }],
+    tokens: async () => [],
+    usableToken: async () => null,
+  };
+  const { app, calls } = harness({ resolvePeerAddress: () => "203.0.113.9", browserAvailable: false, vendorSessions: sessions });
+  const listed = await app.handle(new Request("http://localhost/quota/xingchi-vendor-sessions"));
+  expect(listed.status).toBe(200);
+  expect(await listed.json()).toEqual({ sessions: [{ id: "identity-a", email: "person@example.com", status: "connected", connectedAt: "2026-01-01T00:00:00.000Z" }] });
+  const capability = await app.handle(new Request("http://localhost/quota/xingchi-key-creation-flows/capabilities"));
+  expect(capability.status).toBe(200);
+  expect(await capability.json()).toEqual({ browserAvailable: false, localOnly: true, remoteBrowserEnabled: false });
+  const browserFlow = await app.handle(flowRequest("", { method: "POST", body: JSON.stringify({ mode: "login" }) }));
+  expect(browserFlow.status).toBe(403);
+  const removed = await app.handle(new Request("http://localhost/quota/xingchi-vendor-sessions/identity-a", { method: "DELETE" }));
+  expect(removed.status).toBe(200);
+  expect(deletes).toBe(1);
+  expect(calls).toHaveLength(0);
+});
+test("remote manual browser flow is opt-in, tenant-bound, bounded, and never returns a session", async () => {
+  const actions: unknown[] = [];
+  const remote = harness({
+    allowRemoteBrowser: true,
+    resolvePeerAddress: () => "203.0.113.9",
+    browser: {
+      start: async ({ onStatus }) => {
+        onStatus("waiting_for_login");
+        return {
+          cancel: async () => undefined,
+          frame: async () => ({ imageBase64: "c3ludGhldGljLWZyYW1l", width: 640, height: 480 }),
+          input: async (action) => { actions.push(action); },
+        };
+      },
+    },
+  });
+  const capability = await remote.app.handle(new Request("http://localhost/quota/xingchi-key-creation-flows/capabilities"));
+  expect(await capability.json()).toEqual({ browserAvailable: true, localOnly: false, remoteBrowserEnabled: true });
+  const started = await json<{ flowId: string }>(await remote.app.handle(flowRequest("", { method: "POST", body: JSON.stringify({ mode: "login" }) })));
+  const frameResponse = await remote.app.handle(flowRequest(`/${started.flowId}/browser/frame`));
+  expect(frameResponse.headers.get("cache-control")).toContain("no-store");
+  expect(await frameResponse.json()).toEqual({ imageBase64: "c3ludGhldGljLWZyYW1l", width: 640, height: 480 });
+  const input = (action: unknown) => remote.app.handle(flowRequest(`/${started.flowId}/browser/input`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(action),
+  }));
+  expect((await input({ type: "click", x: 12, y: 24 })).status).toBe(200);
+  expect((await input({ type: "text", text: "private text" })).status).toBe(200);
+  expect((await input({ type: "key", key: "Enter" })).status).toBe(200);
+  expect((await input({ type: "click", x: -1, y: 24 })).status).toBe(400);
+  expect((await input({ type: "text", text: "x".repeat(1025) })).status).toBe(400);
+  expect((await input({ type: "key", key: "F12" })).status).toBe(400);
+  expect(actions).toHaveLength(3);
+
+  const foreign = harness({
+    allowRemoteBrowser: true,
+    resolvePeerAddress: () => "203.0.113.9",
+    accessResolver: () => ({ ...access, admissionIdentity: "other-user" }),
+  });
+  expect((await foreign.app.handle(flowRequest(`/${started.flowId}/browser/frame`))).status).toBe(404);
+  const readOnly = harness({ allowRemoteBrowser: true, resolvePeerAddress: () => "203.0.113.9", accessResolver: () => ({ ...access, scopes: ["dashboard:read"] }) });
+  expect((await readOnly.app.handle(flowRequest("", { method: "POST", body: JSON.stringify({ mode: "login" }) }))).status).toBe(403);
+  const unauthenticated = harness({ allowRemoteBrowser: true, resolvePeerAddress: () => "203.0.113.9", accessResolver: () => undefined });
+  expect((await unauthenticated.app.handle(new Request("http://localhost/quota/xingchi-key-creation-flows/capabilities"))).status).toBe(401);
+});
+test("remote capability hides an installed browser unless remote opt-in is enabled", async () => {
+  const disabled = harness({ browserAvailable: true, resolvePeerAddress: () => "203.0.113.9" });
+  const disabledCapability = await disabled.app.handle(new Request("http://localhost/quota/xingchi-key-creation-flows/capabilities"));
+  expect(await disabledCapability.json()).toEqual({ browserAvailable: false, localOnly: true, remoteBrowserEnabled: false });
+  const enabled = harness({ browserAvailable: true, allowRemoteBrowser: true, resolvePeerAddress: () => "203.0.113.9" });
+  const enabledCapability = await enabled.app.handle(new Request("http://localhost/quota/xingchi-key-creation-flows/capabilities"));
+  expect(await enabledCapability.json()).toEqual({ browserAvailable: true, localOnly: false, remoteBrowserEnabled: true });
+  const defaultLocal = harness({ browserAvailable: true, resolvePeerAddress: () => "127.0.0.1" });
+  expect(await (await defaultLocal.app.handle(new Request("http://localhost/quota/xingchi-key-creation-flows/capabilities"))).json()).toEqual({ browserAvailable: true, localOnly: true, remoteBrowserEnabled: false });
+  const proxiedOptIn = harness({ browserAvailable: true, allowRemoteBrowser: true, resolvePeerAddress: () => "127.0.0.1" });
+  expect(await (await proxiedOptIn.app.handle(new Request("http://localhost/quota/xingchi-key-creation-flows/capabilities"))).json()).toEqual({ browserAvailable: true, localOnly: false, remoteBrowserEnabled: true });
+  const proxiedFlow = await proxiedOptIn.app.handle(flowRequest("", { method: "POST", body: JSON.stringify({ mode: "login" }) }));
+  expect(proxiedFlow.status).toBe(201);
+});
+
+test("headless remote browser enables capabilities, login, and reconnect only with opt-in", async () => {
+  let browserStarts = 0;
+  const starts = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  const browser = {
+    start: async () => {
+      starts[browserStarts++]?.resolve();
+      return { cancel: async () => undefined };
+    },
+  };
+  const remote = harness({
+    browserAvailable: false,
+    allowRemoteBrowser: true,
+    resolvePeerAddress: () => "203.0.113.9",
+    browser,
+    vendorSessions: {
+      save: async () => account as never,
+      reconnect: async () => account as never,
+      delete: async () => false,
+      list: async () => [{ id: "identity-a", email: "person@example.com", status: "connected" as const, connectedAt: "2026-01-01T00:00:00.000Z" }],
+      tokens: async () => [],
+      usableToken: async () => null,
+    },
+  });
+  const capability = await remote.app.handle(new Request("http://localhost/quota/xingchi-key-creation-flows/capabilities"));
+  expect(await capability.json()).toEqual({ browserAvailable: true, localOnly: false, remoteBrowserEnabled: true });
+
+  const loginResponse = await remote.app.handle(flowRequest("", { method: "POST", body: JSON.stringify({ mode: "login" }) }));
+  expect(loginResponse.status).toBe(201);
+  await starts[0]!.promise;
+
+  resetXingchiKeyCreationFlowsForTests();
+  const reconnectResponse = await remote.app.handle(flowRequest("", {
+    method: "POST",
+    body: JSON.stringify({ mode: "reconnect", vendorSessionId: "identity-a" }),
+  }));
+  expect(reconnectResponse.status).toBe(201);
+  await starts[1]!.promise;
+
+  const disabled = harness({ browserAvailable: false, resolvePeerAddress: () => "203.0.113.9" });
+  const disabledCapability = await disabled.app.handle(new Request("http://localhost/quota/xingchi-key-creation-flows/capabilities"));
+  expect(await disabledCapability.json()).toEqual({ browserAvailable: false, localOnly: true, remoteBrowserEnabled: false });
+  expect((await disabled.app.handle(flowRequest("", { method: "POST", body: JSON.stringify({ mode: "login" }) }))).status).toBe(403);
+});
+
+test("remote browser frames stop after a flow becomes ready and are disabled by default", async () => {
+  const disabled = harness({ resolvePeerAddress: () => "203.0.113.9", browserAvailable: true });
+  expect(await (await disabled.app.handle(new Request("http://localhost/quota/xingchi-key-creation-flows/capabilities"))).json()).toEqual({ browserAvailable: false, localOnly: true, remoteBrowserEnabled: false });
+  expect((await disabled.app.handle(flowRequest("", { method: "POST", body: JSON.stringify({ mode: "login" }) }))).status).toBe(403);
+
+  const readyRemote = harness({
+    allowRemoteBrowser: true,
+    resolvePeerAddress: () => "203.0.113.9",
+    browser: { start: async ({ onSession }) => { await onSession({ accessToken: token, refreshToken: null }); return { cancel: async () => undefined, frame: async () => ({ imageBase64: "", width: 1, height: 1 }), input: async () => undefined }; } },
+  });
+  const started = await json<{ flowId: string }>(await readyRemote.app.handle(flowRequest("", { method: "POST", body: JSON.stringify({ mode: "login" }) })));
+  await ready(readyRemote.app, started.flowId);
+  expect((await readyRemote.app.handle(flowRequest(`/${started.flowId}/browser/frame`))).status).toBe(409);
+  let now = 1_000;
+  let cancelled = 0;
+  let peer = "203.0.113.9";
+  const expiring = harness({
+    accessResolver: () => ({ ...access, admissionIdentity: "expiry-test-user" }),
+    allowRemoteBrowser: true,
+    resolvePeerAddress: () => peer,
+    now: () => now,
+    browser: { start: async ({ onStatus }) => { onStatus("waiting_for_login"); return { cancel: async () => { cancelled++; }, frame: async () => ({ imageBase64: "frame", width: 8, height: 8 }), input: async () => undefined }; } },
+  });
+  const expiringStart = await json<{ flowId: string }>(await expiring.app.handle(flowRequest("", { method: "POST", body: JSON.stringify({ mode: "login" }) })));
+  now += 16 * 60_000;
+  peer = "127.0.0.1";
+  expect((await expiring.app.handle(flowRequest(`/${expiringStart.flowId}/browser/frame`))).status).toBe(409);
+  expect(cancelled).toBe(1);
+  expect((await expiring.app.handle(flowRequest(`/${expiringStart.flowId}/browser/input`, { method: "POST", body: JSON.stringify({ type: "key", key: "Enter" }) }))).status).toBe(409);
 });
 
 

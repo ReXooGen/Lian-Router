@@ -38,12 +38,29 @@ describe("ZCode client version", () => {
     expect(VERSION_SOURCES.zcode.fallback).toMatch(/^\d+\.\d+\.\d+$/);
   });
 
-  test("resolves the newest release tag from the publisher's atom feed", async () => {
-    // The feed is the publisher's own record and costs no API quota, which is
-    // why it is read instead of `/releases/latest`.
+  test("prefers the vendor release manifest over the GitHub tag feed", async () => {
+    // The desktop auto-updater reads this manifest; the GitHub tags lag behind
+    // the shipped client (v4.0.0 tagged while 4.2.1 is live).
+    const urls: string[] = [];
+    const fetcher = (async (url: string) => {
+      urls.push(url);
+      if (url.includes("/api/v1/releases/electron/manifest")) {
+        return new Response("version: 4.2.1\nfiles:\n  - url: x\n", {
+          status: 200,
+          headers: { "content-type": "application/yaml" },
+        });
+      }
+      return new Response(atomFeed(["v4.0.0"]), { status: 200 });
+    }) as unknown as typeof fetch;
+    expect(await resolveZcodeVersion(fetcher)).toBe("4.2.1");
+    expect(urls[0]).toContain("zcode.z.ai/api/v1/releases/electron/manifest");
+  });
+
+  test("falls back to the publisher's atom feed when the manifest is unavailable", async () => {
     const fetcher = feedFetcher(["v4.2.1", "v4.0.0", "v3.18.2"]);
     expect(await resolveZcodeVersion(fetcher)).toBe("4.2.1");
-    expect(fetcher.urls[0]).toContain("zai-org/ZCode/releases.atom");
+    expect(fetcher.urls[0]).toContain("zcode.z.ai/api/v1/releases/electron/manifest");
+    expect(fetcher.urls[1]).toContain("zai-org/ZCode/releases.atom");
   });
 
   test("ignores a pre-release tag it cannot compare", async () => {

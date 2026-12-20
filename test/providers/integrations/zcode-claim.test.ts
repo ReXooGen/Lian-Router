@@ -265,11 +265,11 @@ describe("claimZcodePlan", () => {
     // gate, so a test that compares the constant to itself would pass no matter
     // which value the constant held. Older clients are measured refused — 3.17.2
     // answered `deliveries: []` on 2026-11-20 where 3.18.2 carried the weekend
-    // campaign — and the installed desktop client has since moved to 4.0.0,
-    // which is what the claim now presents.
+    // campaign — and the vendor manifest now serves 4.2.1 as the stable
+    // client, which is what the claim presents.
     for (const headers of seen) {
-      expect(headers["x-zcode-app-version"]).toBe("4.0.0");
-      expect(headers["user-agent"]).toBe("ZCode/4.0.0");
+      expect(headers["x-zcode-app-version"]).toBe("4.2.1");
+      expect(headers["user-agent"]).toBe("ZCode/4.2.1");
     }
     // The campaign version is the one ZCode face allowed to follow a release,
     // so it must come from the resolver — a literal here would be the bug this

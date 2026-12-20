@@ -62,6 +62,7 @@ function renderPage(accounts: readonly ProviderAccountResponse[]): string {
   client.setQueryData(queryKeys.quota.xingchiKeyCreationCapabilities(), {
     browserAvailable: true,
     localOnly: true,
+    remoteBrowserEnabled: false,
   });
   const element: ReactElement = createElement(
     QueryClientProvider,

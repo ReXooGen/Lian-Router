@@ -553,9 +553,15 @@ disagreed on 5xx and 529 — it is gone, and no adapter keeps a private copy of 
 `origin` is the layer to blame, and it is the field that tells an operator whether to look at the router or the provider.
 `retry` is what `classifyUpstreamFailure` decides for that code; it drives the attempt loop's failover.
 
+An upstream **capability** refusal is the one non-router case: a provider that answers 400/403 naming a modality it cannot
+accept (`image input is not available for this account`) is refusing the *part*, not the credential. `mapUpstreamHttpError`
+maps it to `capability_unsupported` 400 with `capability: "image"` and **without** `credentialEvidence`, so the account
+stays usable for every text model it serves. Classified as `authentication_failed`, that single image disabled a healthy
+FreePi CLI account and took its whole model list out of rotation.
+
 | Code | Status | Origin | Retry | Meaning |
 |---|---|---|---|---|
-| `capability_unsupported` | 400 | lianrouter | yes | the route does not support the requested capability |
+| `capability_unsupported` | 400 | lianrouter/upstream | yes | the route does not support the requested capability |
 | `ambiguous_model` | 400 | lianrouter | no | the model id matched more than one route |
 | `model_not_found` | 404 | lianrouter | yes | no route serves this model, or the key may not use it |
 | `model_abuse_banned` | 403 | lianrouter | no | this client address is temporarily blocked for repeated invalid-model requests |

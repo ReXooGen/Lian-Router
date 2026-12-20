@@ -863,8 +863,73 @@ import { XINGCHI_REGISTRATION_REFERRAL_CODE } from "./xingchi-onboarding-config"
 export interface XingchiManualBrowserSession { readonly accessToken: string; readonly refreshToken: string | null; }
 export type XingchiManualBrowserStatus = "starting" | "waiting_for_login" | "session_captured" | "failed" | "cancelled" | "verification_required";
 export type XingchiManualBrowserResult = { readonly ok: true; readonly session: XingchiManualBrowserSession } | { readonly ok: false; readonly code: "browser_unavailable" | "timeout" | "browser_closed" | "browser_error" | "cancelled"; readonly error: string };
-export interface XingchiManualBrowserLoginOptions { readonly registration?: { readonly email: string; readonly password: string; readonly confirmPassword: string }; readonly browserPath?: string | null; readonly timeoutMs?: number; readonly onStatus?: (status: XingchiManualBrowserStatus) => void; }
-export interface XingchiManualBrowserFlow { readonly result: Promise<XingchiManualBrowserResult>; readonly status: XingchiManualBrowserStatus; cancel(): Promise<void>; }
+export interface XingchiManualBrowserFrame { readonly imageBase64: string; readonly width: number; readonly height: number; }
+export type XingchiManualBrowserInput =
+  | { readonly type: "click"; readonly x: number; readonly y: number }
+  | { readonly type: "text"; readonly text: string }
+  | { readonly type: "key"; readonly key: "Tab" | "Enter" | "Escape" | "Backspace" | "Delete" | "ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight" | "Space" };
+const MANUAL_AUTH_PATHS: Readonly<Record<string, true>> = { "/login": true, "/register": true, "/email-verify": true };
+const MANUAL_KEY_CODES: Readonly<Record<Extract<XingchiManualBrowserInput, { type: "key" }>['key'], string>> = {
+  Tab: "Tab", Enter: "Enter", Escape: "Escape", Backspace: "Backspace", Delete: "Delete",
+  ArrowUp: "ArrowUp", ArrowDown: "ArrowDown", ArrowLeft: "ArrowLeft", ArrowRight: "ArrowRight", Space: "Space",
+};
+
+export interface XingchiManualBrowserTransport {
+  evaluate(expression: string): Promise<unknown>;
+  call(method: string, params?: Record<string, unknown>): Promise<unknown>;
+}
+
+async function requireManualAuthPage(cdp: XingchiManualBrowserTransport, allowed: () => boolean): Promise<{ width: number; height: number }> {
+  if (!allowed()) throw new Error("Manual browser interaction is no longer available");
+  const page = await cdp.evaluate("({origin:location.origin,path:location.pathname,authenticated:!!localStorage.getItem('auth_token')})") as { origin?: unknown; path?: unknown; authenticated?: unknown } | null;
+  if (page?.origin !== "https://xingchiapi.com" || typeof page.path !== "string" || MANUAL_AUTH_PATHS[page.path] !== true || page.authenticated !== false) {
+    throw new Error("Manual browser is not on an approved Xingchi authentication page");
+  }
+  const metrics = await cdp.call("Page.getLayoutMetrics") as { cssVisualViewport?: { clientWidth?: unknown; clientHeight?: unknown } };
+  const width = metrics.cssVisualViewport?.clientWidth;
+  const height = metrics.cssVisualViewport?.clientHeight;
+  if (typeof width !== "number" || typeof height !== "number" || !Number.isFinite(width) || !Number.isFinite(height)
+    || width < 1 || height < 1 || width > 1920 || height > 1080) throw new Error("Manual browser viewport is outside the supported range");
+  return { width, height };
+}
+
+async function captureManualBrowserFrame(cdp: XingchiManualBrowserTransport, allowed: () => boolean): Promise<XingchiManualBrowserFrame> {
+  const viewport = await requireManualAuthPage(cdp, allowed);
+  const result = await cdp.call("Page.captureScreenshot", { format: "jpeg", quality: 45, fromSurface: true, captureBeyondViewport: false }) as { data?: unknown };
+  if (typeof result.data !== "string" || result.data.length === 0 || result.data.length > 700_000) throw new Error("Manual browser frame exceeds the size limit");
+  await requireManualAuthPage(cdp, allowed);
+  return { imageBase64: result.data, width: viewport.width, height: viewport.height };
+}
+
+async function sendManualBrowserInput(cdp: XingchiManualBrowserTransport, allowed: () => boolean, input: XingchiManualBrowserInput): Promise<void> {
+  const viewport = await requireManualAuthPage(cdp, allowed);
+  if (input.type === "click") {
+    if (!Number.isInteger(input.x) || !Number.isInteger(input.y) || input.x < 0 || input.y < 0 || input.x >= viewport.width || input.y >= viewport.height) throw new Error("Click is outside the browser viewport");
+    await cdp.call("Input.dispatchMouseEvent", { type: "mouseMoved", x: input.x, y: input.y });
+    await cdp.call("Input.dispatchMouseEvent", { type: "mousePressed", x: input.x, y: input.y, button: "left", clickCount: 1 });
+    await cdp.call("Input.dispatchMouseEvent", { type: "mouseReleased", x: input.x, y: input.y, button: "left", clickCount: 1 });
+  } else if (input.type === "text") {
+    if (input.text.length === 0 || input.text.length > 1024) throw new Error("Text input exceeds the size limit");
+    await cdp.call("Input.insertText", { text: input.text });
+  } else {
+    const code = MANUAL_KEY_CODES[input.key];
+    const key = input.key === "Space" ? " " : input.key;
+    await cdp.call("Input.dispatchKeyEvent", { type: "keyDown", key, code });
+    await cdp.call("Input.dispatchKeyEvent", { type: "keyUp", key, code });
+  }
+  await requireManualAuthPage(cdp, allowed);
+}
+
+/** Private CDP adapter shared by the native browser and synthetic transport tests. */
+export function createXingchiManualBrowserControls(cdp: XingchiManualBrowserTransport, allowed: () => boolean) {
+  return {
+    frame: () => captureManualBrowserFrame(cdp, allowed),
+    input: (action: XingchiManualBrowserInput) => sendManualBrowserInput(cdp, allowed, action),
+  };
+}
+
+export interface XingchiManualBrowserLoginOptions { readonly registration?: { readonly email: string; readonly password: string; readonly confirmPassword: string }; readonly browserPath?: string | null; readonly timeoutMs?: number; readonly onStatus?: (status: XingchiManualBrowserStatus) => void; readonly remoteInteractionAllowed?: () => boolean; }
+export interface XingchiManualBrowserFlow { readonly result: Promise<XingchiManualBrowserResult>; readonly status: XingchiManualBrowserStatus; frame(): Promise<XingchiManualBrowserFrame>; input(action: XingchiManualBrowserInput): Promise<void>; cancel(): Promise<void>; }
 
 export function parseManualBrowserSession(raw: unknown): XingchiManualBrowserSession | null {
   let value: unknown;
@@ -878,13 +943,13 @@ const READ_MANUAL_SESSION_JS = `(() => { try { if(location.origin !== "https://x
 
 export function startManualBrowserLogin(options: XingchiManualBrowserLoginOptions = {}): XingchiManualBrowserFlow {
   const executable = options.browserPath === undefined ? findLocalBrowser() : options.browserPath;
+  const remoteInteractionAllowed = options.remoteInteractionAllowed ?? (() => false);
   let currentStatus: XingchiManualBrowserStatus = "starting";
   let cancelled = false;
   let child: ChildProcess | null = null;
   let cdp: Cdp | null = null;
   let profile = "";
   let registration = options.registration;
-  options = { ...(options.browserPath === undefined ? {} : {browserPath:options.browserPath}), ...(options.timeoutMs === undefined ? {} : {timeoutMs:options.timeoutMs}), ...(options.onStatus === undefined ? {} : {onStatus:options.onStatus}) };
   let cleanupPromise: Promise<void> | null = null;
   const report = (status: XingchiManualBrowserStatus): void => { currentStatus = status; options.onStatus?.(status); };
   const cleanup = (): Promise<void> => {
@@ -903,7 +968,9 @@ export function startManualBrowserLogin(options: XingchiManualBrowserLoginOption
       if (cancelled) throw new Error("cancelled");
       if (target === null) { report("failed"); return { ok: false, code: "browser_error", error: "The browser could not open the Xingchi page" }; }
       cdp = await Cdp.connect(target);
-      await cdp.call("Runtime.enable"); await cdp.call("Page.enable"); await cdp.call("Page.navigate", { url });
+      await cdp.call("Runtime.enable");
+      await cdp.call("Page.enable");
+      await cdp.call("Page.navigate", { url });
       report("waiting_for_login");
       const deadline = Date.now() + Math.max(1_000, Math.min(options.timeoutMs ?? 15 * 60_000, 15 * 60_000));
       let closedSamples = 0;
@@ -935,5 +1002,19 @@ export function startManualBrowserLogin(options: XingchiManualBrowserLoginOption
       return cancelled ? { ok: false, code: "cancelled", error: "Login was cancelled" } : { ok: false, code: "browser_error", error: "The login browser could not be controlled" };
     } finally { registration = undefined; await cleanup(); }
   })();
-  return { result, get status() { return currentStatus; }, async cancel() { cancelled = true; registration = undefined; if (child !== null) killTree(child); await result; } };
+  return {
+    result,
+    get status() { return currentStatus; },
+    async frame() {
+      const connection = cdp;
+      if (connection === null) throw new Error("Manual browser is not ready");
+      return captureManualBrowserFrame(connection, remoteInteractionAllowed);
+    },
+    async input(action) {
+      const connection = cdp;
+      if (connection === null) throw new Error("Manual browser is not ready");
+      await sendManualBrowserInput(connection, remoteInteractionAllowed, action);
+    },
+    async cancel() { cancelled = true; registration = undefined; if (child !== null) killTree(child); await result; },
+  };
 }

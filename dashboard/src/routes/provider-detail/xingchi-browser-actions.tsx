@@ -3,6 +3,12 @@ import { LogIn } from "lucide-react";
 import type { XingchiKeyCreationCapability } from "../../../../src/console/quota/xingchi-key-creation-contracts";
 import { Button } from "../../components/ui/button";
 import { supportsXingchiBalance } from "./XingchiBalanceCard";
+import { xingchiBrowserTitle, xingchiBrowserVisible } from "./XingchiRemoteBrowser";
+
+type CapabilitySlice = Pick<
+  XingchiKeyCreationCapability,
+  "browserAvailable" | "localOnly" | "remoteBrowserEnabled"
+>;
 
 /**
  * Whether the Accounts toolbar should render the xingchi-only browser actions
@@ -16,16 +22,16 @@ import { supportsXingchiBalance } from "./XingchiBalanceCard";
  *
  * The provider check is the authoritative half: the actions must never render
  * for a provider that is not xingchi, regardless of what the shared cache
- * still holds. This local build has no server-side remote browser, so the
- * capability half is `browserAvailable && localOnly` — the local Chrome window
- * is the only browser the actions can open.
+ * still holds. The capability half is `xingchiBrowserVisible`, which accepts
+ * either a local browser (localOnly) or the server-side remote browser
+ * (remoteBrowserEnabled) — both must keep working.
  */
 export function showsXingchiBrowserActions(
   providerId: string,
-  capability: Pick<XingchiKeyCreationCapability, "browserAvailable" | "localOnly"> | undefined,
+  capability: CapabilitySlice | undefined,
 ): boolean {
   if (!supportsXingchiBalance(providerId)) return false;
-  return capability?.browserAvailable === true && capability.localOnly === true;
+  return xingchiBrowserVisible(capability);
 }
 
 /**
@@ -42,7 +48,7 @@ export function XingchiBrowserActions({
   onRegister,
 }: {
   readonly providerId: string;
-  readonly capability: Pick<XingchiKeyCreationCapability, "browserAvailable" | "localOnly"> | undefined;
+  readonly capability: CapabilitySlice | undefined;
   readonly disabled: boolean;
   readonly onLogin: () => void;
   readonly onRegister: () => void;
@@ -56,7 +62,7 @@ export function XingchiBrowserActions({
         disabled={disabled}
         icon={<LogIn size={13} />}
         onClick={onLogin}
-        title="Open a visible Chrome window and sign in to Xingchi"
+        title={xingchiBrowserTitle(capability?.remoteBrowserEnabled === true)}
       >
         Login with browser
       </Button>

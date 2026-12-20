@@ -49,6 +49,20 @@ async function githubReleaseVersion(response: Response): Promise<string | null> 
   return match?.[1] ?? null;
 }
 
+/**
+ * ZCode desktop release manifest (`/api/v1/releases/electron/manifest`,
+ * `application/yaml` in electron-builder `latest.yml` shape).
+ *
+ * The vendor publishes the current stable client here; GitHub release tags
+ * lag behind (v4.0.0 tagged while the vendor already serves 4.2.1), so the
+ * manifest is read first and the tag feed stays as the fallback.
+ */
+async function zcodeManifestVersion(response: Response): Promise<string | null> {
+  const yaml = await response.text();
+  const match = /^version:\s*v?(\d+\.\d+\.\d+)\s*$/m.exec(yaml);
+  return match?.[1] ?? null;
+}
+
 async function pypiVersion(response: Response): Promise<string | null> {
   const data = (await response.json()) as { info?: { version?: unknown } };
   return isSemverish(data.info?.version) ? data.info.version.trim() : null;
@@ -139,13 +153,18 @@ export const VERSION_SOURCES = {
   },
   zcode: {
     key: "zcode-cli",
-    // The ZCode desktop client release, published by zai-org. Only the
-    // *campaign* faces read this; the inference lane is version-locked to a
-    // captured system prompt and must not follow the feed on its own (see
-    // `zcode/identity.ts`). Release tags live on GitHub, and the atom feed is
-    // read instead of the API because the API costs rate-limit quota.
-    fallback: "4.0.0",
+    // The ZCode desktop client release. Only the *campaign* faces read this;
+    // the inference lane is version-locked to a captured system prompt and
+    // must not follow the feed on its own (see `zcode/identity.ts`).
+    // The vendor manifest is the source the desktop auto-updater itself reads
+    // and leads the GitHub tags (4.2.1 vs v4.0.0 tagged); the atom feed is the
+    // fallback because the manifest endpoint is unauthenticated but newer.
+    fallback: "4.2.1",
     sources: [
+      {
+        url: "https://zcode.z.ai/api/v1/releases/electron/manifest?platform=win32-x64&channel=1",
+        extract: zcodeManifestVersion,
+      },
       {
         url: "https://github.com/zai-org/ZCode/releases.atom",
         extract: githubReleaseVersion,

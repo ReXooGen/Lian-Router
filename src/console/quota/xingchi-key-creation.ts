@@ -1,7 +1,7 @@
 import { Elysia } from "elysia";
 import { randomBytes } from "node:crypto";
 import { canonicalClientIpKey, canonicalBlockTarget } from "../../security/ip-boundary";
-import { ConsoleDomainError } from "../shared/errors";
+import { ConsoleDomainError, requireTenantScope } from "../shared/errors";
 import { listXingchiImportCandidates, importXingchiKeys, isXingchiKeyImportBusy, lockXingchiSession, unlockXingchiSession, validateXingchiKeyImportRequest } from "./xingchi-key-import";
 import type { XingchiKeyCreationMode, XingchiRegistrationRequest } from "./xingchi-key-creation-contracts";
 import type { ConsoleAccessResolver } from "../auth/access";
@@ -9,7 +9,7 @@ import type { AuditRecorder } from "../auth/service";
 import type { AccessDecision } from "../../security/access-control";
 import { normalizeXingchiVendorId, sanitizeXingchiVendorGroupName, type CreateProviderAccountRequest, type ProviderAccountResponse, type ProviderCatalogStore } from "../providers/catalog/contracts";
 import { validateAccessToken } from "../../providers/integrations/xingchi/xingchi-link";
-import { startManualBrowserLogin, type XingchiManualBrowserSession } from "../../providers/integrations/xingchi/xingchi-browser-login";
+import { startManualBrowserLogin, type XingchiManualBrowserFrame, type XingchiManualBrowserInput, type XingchiManualBrowserSession } from "../../providers/integrations/xingchi/xingchi-browser-login";
 import type { XingchiVendorSessionResponse, XingchiVendorSessionStore } from "../../providers/integrations/xingchi/xingchi-vendor-session-store";
 import { XINGCHI_TELEGRAM_REFERRAL_URL } from "../../providers/integrations/xingchi/xingchi-onboarding-config";
 import type {
@@ -33,12 +33,13 @@ export interface XingchiKeyCreationDependencies {
   readonly accessResolver: ConsoleAccessResolver;
   readonly resolvePeerAddress: (request: Request) => string | null;
   readonly browserAvailable: boolean;
+  readonly allowRemoteBrowser?: boolean;
   readonly browser?: {
     start(options: {
       readonly registration?: XingchiRegistrationRequest;
       readonly onSession: (session: XingchiManualBrowserSession) => void | Promise<void>;
       readonly onStatus: (status: string) => void;
-    }): Promise<{ cancel(): Promise<void> }>;
+    }): Promise<{ cancel(): Promise<void>; frame?: () => Promise<XingchiManualBrowserFrame>; input?: (action: XingchiManualBrowserInput) => Promise<void> }>;
   };
   readonly fetcher?: typeof fetch;
   readonly providerAccounts: Pick<ProviderCatalogStore, "createAccount" | "createXingchiKeyAccount" | "reconcileXingchiKeyMetadata">;
@@ -71,7 +72,9 @@ interface Flow {
   account?: ProviderAccountResponse;
   errorCode?: string;
   errorMessage?: string;
-  browser?: { cancel(): Promise<void> };
+  browser?: { cancel(): Promise<void>; frame?: () => Promise<XingchiManualBrowserFrame>; input?: (action: XingchiManualBrowserInput) => Promise<void> };
+  remoteBrowserFlow: boolean;
+  browserOperation: Promise<void> | null;
   groups?: readonly XingchiKeyCreationGroup[];
   createPromise?: Promise<Response> | undefined;
   cancelRequested: boolean;
@@ -84,22 +87,39 @@ function isLoopback(address: string | null): boolean {
   if (key === "v6:00000000000000000000000000000001") return true;
   return key?.startsWith("v4:") === true && (Number(key.slice(3)) >>> 24) === 127;
 }
-function ownerFor(deps: XingchiKeyCreationDependencies, request: Request): Owner {
-  if (!isLoopback(deps.resolvePeerAddress(request))) throw new ConsoleDomainError("loopback_required", 403, "This operation is available only on the local device");
+function tenantOwnerFor(deps: XingchiKeyCreationDependencies, request: Request): Owner {
+  const access = requireTenantScope(deps.accessResolver(request), "dashboard:write");
+  if (!access.admissionIdentity) throw new ConsoleDomainError("forbidden", 403, "Console identity is required");
+  return { tenantId: access.tenantId, principal: access.admissionIdentity, access };
+}
+function ownerFor(deps: XingchiKeyCreationDependencies, request: Request, browserFlow = false): Owner {
   const access = deps.accessResolver(request);
   if (!access || access.tenantId === null || !access.admissionIdentity || !access.scopes.includes("dashboard:write")) {
     throw new ConsoleDomainError("forbidden", 403, "Dashboard write access is required");
   }
+  if (!isLoopback(deps.resolvePeerAddress(request)) && !(browserFlow && deps.allowRemoteBrowser === true)) throw new ConsoleDomainError("loopback_required", 403, "This operation is available only on the local device");
   return { tenantId: access.tenantId, principal: access.admissionIdentity, access };
 }
 function flowFor(deps: XingchiKeyCreationDependencies, request: Request, id: string): Flow {
-  const owner = ownerFor(deps, request);
   const flow = flows.get(id);
+  const owner = flow?.mode === "saved_session" ? tenantOwnerFor(deps, request) : ownerFor(deps, request, flow?.remoteBrowserFlow === true);
   if (!flow || flow.owner.tenantId !== owner.tenantId || flow.owner.principal !== owner.principal) {
     throw new ConsoleDomainError("not_found", 404, "Flow not found");
   }
   expireFlow(flow, deps.now?.() ?? Date.now());
   return flow;
+}
+function validateRemoteBrowserInput(value: unknown): XingchiManualBrowserInput {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) throw new ConsoleDomainError("invalid_request", 400, "Invalid browser input");
+  const input = value as Record<string, unknown>;
+  if (input.type === "click" && typeof input.x === "number" && typeof input.y === "number"
+    && Number.isInteger(input.x) && Number.isInteger(input.y) && input.x >= 0 && input.y >= 0 && input.x <= 1920 && input.y <= 1080) {
+    return { type: "click", x: input.x, y: input.y };
+  }
+  if (input.type === "text" && typeof input.text === "string" && input.text.length > 0 && input.text.length <= 1024) return { type: "text", text: input.text };
+  const keys = ["Tab", "Enter", "Escape", "Backspace", "Delete", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"];
+  if (input.type === "key" && typeof input.key === "string" && keys.includes(input.key)) return { type: "key", key: input.key as Extract<XingchiManualBrowserInput, { type: "key" }>["key"] };
+  throw new ConsoleDomainError("invalid_request", 400, "Unsupported browser input");
 }
 function clearFlow(flow: Flow, status: "cancelled" | "expired" | "failed"): void {
   flow.status = status;
@@ -240,9 +260,9 @@ async function startFlow(deps: XingchiKeyCreationDependencies, flow: Flow, regis
   };
   const browser = deps.browser ?? {
     start: async ({ onSession: capture, onStatus }: { onSession: typeof onSession; onStatus: (status: string) => void }) => {
-      const manual = startManualBrowserLogin({ onStatus, ...(registration === undefined ? {} : { registration }) });
+      const manual = startManualBrowserLogin({ onStatus: onStatus as (status: "starting" | "waiting_for_login" | "session_captured" | "failed" | "cancelled" | "verification_required") => void, ...(registration === undefined ? {} : { registration }), remoteInteractionAllowed: () => deps.allowRemoteBrowser === true && !flow.cancelRequested && ["awaiting_login", "verification_required"].includes(flow.status) });
       void manual.result.then((result) => result.ok ? capture(result.session) : result.code !== "cancelled" && fail(flow, result.code, result.error));
-      return { cancel: () => manual.cancel() };
+      return { cancel: () => manual.cancel(), frame: () => manual.frame(), input: (action: XingchiManualBrowserInput) => manual.input(action) };
     },
   };
   try {
@@ -256,7 +276,7 @@ async function startFlow(deps: XingchiKeyCreationDependencies, flow: Flow, regis
     if (flow.cancelRequested) await flow.browser.cancel();
   } catch { fail(flow, "browser_error", "The local login browser could not be started"); }
 }
-function newFlow(deps: XingchiKeyCreationDependencies, owner: Owner, mode: XingchiKeyCreationMode, vendorSessionId?: string): Flow {
+function newFlow(deps: XingchiKeyCreationDependencies, owner: Owner, mode: XingchiKeyCreationMode, vendorSessionId?: string, remoteBrowserFlow = false): Flow {
   for (const existing of flows.values()) {
     if (existing.owner.tenantId === owner.tenantId && existing.owner.principal === owner.principal && !["complete", "failed", "cancelled", "expired"].includes(existing.status)) throw new ConsoleDomainError("flow_active", 409, "Finish or cancel the existing browser flow first");
   }
@@ -268,7 +288,7 @@ function newFlow(deps: XingchiKeyCreationDependencies, owner: Owner, mode: Xingc
   if (flows.size >= MAX_FLOWS) throw new ConsoleDomainError("flow_limit", 429, "Too many active browser login flows");
   if ((mode === "saved_session" || mode === "reconnect") && (typeof vendorSessionId !== "string" || vendorSessionId.length === 0)) throw new ConsoleDomainError("invalid_request", 400, "A connected vendor session is required");
   const now = deps.now?.() ?? Date.now();
-  const flow: Flow = { id: randomBytes(32).toString("base64url"), owner, expiresAt: now + FLOW_TTL_MS, mode, status: mode === "saved_session" ? "validating" : "starting", cancelRequested: false, timer: setTimeout(() => undefined, 1) };
+  const flow: Flow = { id: randomBytes(32).toString("base64url"), owner, expiresAt: now + FLOW_TTL_MS, mode, status: mode === "saved_session" ? "validating" : "starting", cancelRequested: false, remoteBrowserFlow, browserOperation: null, timer: setTimeout(() => undefined, 1) };
   clearTimeout(flow.timer);
   flow.timer = setTimeout(() => { expireFlow(flow, deps.now?.() ?? Date.now()); }, FLOW_TTL_MS);
   flow.timer.unref?.();
@@ -280,7 +300,7 @@ function newFlow(deps: XingchiKeyCreationDependencies, owner: Owner, mode: Xingc
       const target=(await deps.vendorSessions.list(owner.tenantId)).find(session=>session.id===vendorSessionId);
       if(flow.cancelRequested)return;
       if(!target){fail(flow,"vendor_session_not_found","The selected saved account no longer exists.");return;}
-      if(!deps.browserAvailable){fail(flow,"browser_unavailable","No local browser is available");return;}
+      if (!deps.browserAvailable && deps.allowRemoteBrowser !== true) { fail(flow,"browser_unavailable","No local browser is available");return; }
       await startFlow(deps,flow,undefined,{id:target.id,email:target.email});
     })();
   } else if (mode === "saved_session") {
@@ -416,13 +436,13 @@ export function createXingchiKeyCreationRoutes(deps: XingchiKeyCreationDependenc
   const base = "/quota/xingchi-key-creation-flows";
   app.get("/quota/xingchi-vendor-sessions", async ({ request, set }) => {
     try {
-      const owner = ownerFor(deps, request);
-      return { sessions: await deps.vendorSessions.list(owner.tenantId) };
+      const access = requireTenantScope(deps.accessResolver(request), "dashboard:read");
+      return { sessions: await deps.vendorSessions.list(access.tenantId) };
     } catch (error) { return jsonError(error, set); }
   });
   app.delete("/quota/xingchi-vendor-sessions/:sessionId", async ({ request, params, set }) => {
     try {
-      const owner = ownerFor(deps, request);
+      const owner = tenantOwnerFor(deps, request);
       if (isXingchiKeyImportBusy(owner.tenantId, params.sessionId) || [...flows.values()].some((flow) => flow.owner.tenantId === owner.tenantId && flow.reconnectSessionId === params.sessionId && !["complete", "failed", "cancelled", "expired"].includes(flow.status))) throw new ConsoleDomainError("session_busy", 409, "Finish or cancel the current session operation first.");
       if (!lockXingchiSession(owner.tenantId, params.sessionId)) throw new ConsoleDomainError("session_busy", 409, "Finish the current session operation first.");
       try {
@@ -435,13 +455,13 @@ export function createXingchiKeyCreationRoutes(deps: XingchiKeyCreationDependenc
   });
   app.get("/quota/xingchi-vendor-sessions/:sessionId/keys", async ({ request, params, set }) => {
     try {
-      const owner = ownerFor(deps, request);
+      const owner = tenantOwnerFor(deps, request);
       return await listXingchiImportCandidates(deps, owner.tenantId, params.sessionId);
     } catch (error) { return jsonError(error, set); }
   });
   app.post("/quota/xingchi-vendor-sessions/:sessionId/import-keys", async ({ request, params, body, set }) => {
     try {
-      const owner = ownerFor(deps, request);
+      const owner = tenantOwnerFor(deps, request);
       const selection = validateXingchiKeyImportRequest(body);
       if ([...flows.values()].some((flow) => flow.owner.tenantId === owner.tenantId && flow.reconnectSessionId === params.sessionId && !["complete", "failed", "cancelled", "expired"].includes(flow.status))) throw new ConsoleDomainError("session_busy", 409, "Finish or cancel the reconnect first.");
       return await importXingchiKeys(deps, owner.tenantId, params.sessionId, owner.access, selection);
@@ -454,19 +474,57 @@ export function createXingchiKeyCreationRoutes(deps: XingchiKeyCreationDependenc
     return new Response(null, { status: 302, headers: { location: XINGCHI_TELEGRAM_REFERRAL_URL, "cache-control": "no-store", "referrer-policy": "no-referrer" } });
   });
   app.get(`${base}/capabilities`, ({ request, set }) => {
-    try { ownerFor(deps, request); } catch (error) { return jsonError(error, set); }
-    return Response.json({ browserAvailable: deps.browserAvailable, localOnly: true });
+    try { requireTenantScope(deps.accessResolver(request), "dashboard:read"); }
+    catch (error) { return jsonError(error, set); }
+    const access = deps.accessResolver(request);
+    const local = isLoopback(deps.resolvePeerAddress(request));
+    const canWrite = access?.tenantId != null && !!access.admissionIdentity && access.scopes.includes("dashboard:write");
+    const remoteBrowserEnabled = deps.allowRemoteBrowser === true && canWrite;
+    const browserAvailable = canWrite && (remoteBrowserEnabled || (deps.browserAvailable && local));
+    return Response.json({ browserAvailable, localOnly: !remoteBrowserEnabled, remoteBrowserEnabled });
   });
   app.post(base, async ({ request, body, set }) => {
     try {
-      const owner = ownerFor(deps, request);
       const start = validateStartRequest(body ?? await request.text());
-      if (start.mode !== "saved_session" && start.mode !== "reconnect" && !deps.browserAvailable) throw new ConsoleDomainError("browser_unavailable", 409, "No local browser is available");
-      const flow = newFlow(deps, owner, start.mode, start.vendorSessionId);
+      const remoteBrowserFlow = deps.allowRemoteBrowser === true;
+      const owner = start.mode === "saved_session" ? tenantOwnerFor(deps, request) : ownerFor(deps, request, remoteBrowserFlow);
+      if (start.mode !== "saved_session" && start.mode !== "reconnect" && !deps.browserAvailable && !remoteBrowserFlow) throw new ConsoleDomainError("browser_unavailable", 409, "No local browser is available");
+      const flow = newFlow(deps, owner, start.mode, start.vendorSessionId, remoteBrowserFlow);
       if (start.mode === "register") void startFlow(deps, flow, start.registration);
       else if (start.mode === "login") void startFlow(deps, flow);
       set.status = 201;
-      return { flowId: flow.id, status: "starting", expiresAt: new Date(flow.expiresAt).toISOString(), browserAvailable: true };
+      return { flowId: flow.id, status: "starting", expiresAt: new Date(flow.expiresAt).toISOString(), browserAvailable: deps.browserAvailable };
+    } catch (error) { return jsonError(error, set); }
+  });
+  app.get(`${base}/:flowId/browser/frame`, async ({ request, params, set }) => {
+    try {
+      if (deps.allowRemoteBrowser !== true) throw new ConsoleDomainError("loopback_required", 403, "Remote browser interaction is disabled");
+      const flow = flowFor(deps, request, params.flowId);
+      if (!["awaiting_login", "verification_required"].includes(flow.status) || !flow.browser?.frame) throw new ConsoleDomainError("flow_not_ready", 409, "The manual login browser is not available");
+      if (flow.browserOperation !== null) throw new ConsoleDomainError("flow_busy", 409, "A browser action is still running");
+      const operation = flow.browser.frame().then((frame) => {
+        if (deps.allowRemoteBrowser !== true || !["awaiting_login", "verification_required"].includes(flow.status) || frame.imageBase64.length > 700_000) throw new ConsoleDomainError("flow_not_ready", 409, "The manual login browser is not available");
+        return frame;
+      });
+      flow.browserOperation = operation.then(() => undefined).finally(() => { flow.browserOperation = null; });
+      const frame = await operation;
+      set.headers["cache-control"] = "no-store, no-cache, must-revalidate";
+      set.headers["referrer-policy"] = "no-referrer";
+      return frame;
+    } catch (error) { return jsonError(error, set); }
+  });
+  app.post(`${base}/:flowId/browser/input`, async ({ request, params, body, set }) => {
+    try {
+      if (deps.allowRemoteBrowser !== true) throw new ConsoleDomainError("loopback_required", 403, "Remote browser interaction is disabled");
+      const flow = flowFor(deps, request, params.flowId);
+      if (!["awaiting_login", "verification_required"].includes(flow.status) || !flow.browser?.input) throw new ConsoleDomainError("flow_not_ready", 409, "The manual login browser is not available");
+      if (flow.browserOperation !== null) throw new ConsoleDomainError("flow_busy", 409, "A browser action is still running");
+      const input = validateRemoteBrowserInput(body);
+      const operation = flow.browser.input(input);
+      flow.browserOperation = operation.finally(() => { flow.browserOperation = null; });
+      await flow.browserOperation;
+      set.headers["cache-control"] = "no-store";
+      return { ok: true };
     } catch (error) { return jsonError(error, set); }
   });
   app.get(`${base}/:flowId`, ({ request, params, set }) => {

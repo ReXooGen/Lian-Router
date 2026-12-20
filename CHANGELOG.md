@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### A refused image no longer disables the account
+
+FreePi CLI answers a request carrying an image with HTTP 403
+`type=authentication_failed` and "image input is not available for this
+account". The status and the `type` both read as a rejected credential, so one
+image put the account on `disabled` and removed every text model it served from
+rotation — the operator saw a working model become unusable and had to re-enable
+the account by hand.
+
+`mapUpstreamHttpError` now recognises prose that refuses a *modality* and
+reports `capability_unsupported` 400 with `capability: "image"`, without
+`credentialEvidence`. The account keeps serving text, and the refusal names the
+part instead of blaming the key.
+
 ## 2.4.37
 
 ### Freepi dashboard sessions

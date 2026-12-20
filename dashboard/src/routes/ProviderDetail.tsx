@@ -65,6 +65,7 @@ import { AddModelModal, ModelGrid } from "./provider-detail/Models";
 import { ModelGroupsDialog } from "./provider-detail/ModelGroupsDialog";
 import { ClaimPlansCard, supportsPlanClaims } from "./provider-detail/ClaimPlansCard";
 import { XingchiBrowserActions, showsXingchiBrowserActions } from "./provider-detail/xingchi-browser-actions";
+import { xingchiBrowserVisible } from "./provider-detail/XingchiRemoteBrowser";
 import {
   refreshXingchiSessionCaches,
   useImportXingchiVendorKeys,
@@ -97,6 +98,8 @@ export default function ProviderDetail(): ReactNode {
   const startAutoClawAuthorize = useStartAutoClawAuthorize();
   const startLoopback = useStartOAuthLoopback();
   const keyCreationCapability = useXingchiKeyCreationCapability(supportsXingchiBalance(id));
+  const remoteBrowser = keyCreationCapability.data?.remoteBrowserEnabled === true;
+  const browserActionsVisible = xingchiBrowserVisible(keyCreationCapability.data);
   const vendorSessionsQuery = useXingchiVendorSessions(supportsXingchiBalance(id));
   const importVendorKeys = useImportXingchiVendorKeys();
   const queryClient = useQueryClient();
@@ -581,8 +584,9 @@ export default function ProviderDetail(): ReactNode {
                 sessions={vendorSessions}
                 providerAccounts={accounts}
                 accountsLoading={accountsQuery.isPending}
-                localAllowed={keyCreationCapability.data?.localOnly === true}
+                localAllowed={browserActionsVisible && !keyCreationOpen && !registrationOpen}
                 browserAvailable={keyCreationCapability.data?.browserAvailable === true}
+                remoteBrowserEnabled={remoteBrowser}
                 onCreateKey={openKeyCreation}
                 onImport={importVendorSessionKeys}
                 onReconnectComplete={() => refreshXingchiSessionCaches(queryClient)}
@@ -924,6 +928,7 @@ export default function ProviderDetail(): ReactNode {
         <XingchiKeyCreationDialog
           key={keyCreationSessionId ?? "browser-login"}
           vendorSessionId={keyCreationSessionId ?? undefined}
+          remoteBrowserEnabled={remoteBrowser}
           onClose={closeKeyCreation}
           onCreated={() => {
             void refreshXingchiSessionCaches(queryClient);
@@ -932,6 +937,7 @@ export default function ProviderDetail(): ReactNode {
       ) : null}
       {registrationOpen ? (
         <XingchiRegistrationDialog
+          remoteBrowserEnabled={remoteBrowser}
           onClose={() => setRegistrationOpen(false)}
           onCreateKey={(sessionId) => {
             setRegistrationOpen(false);

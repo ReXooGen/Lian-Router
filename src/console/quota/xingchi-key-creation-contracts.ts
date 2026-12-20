@@ -13,11 +13,16 @@ export interface XingchiRegistrationRequest { readonly email: string; readonly p
 export interface XingchiVendorSessionResponse { readonly id: string; readonly email: string; readonly status: "connected" | "needs_login"; readonly connectedAt: string; }
 export interface XingchiVendorSessionListResponse { readonly sessions: readonly XingchiVendorSessionResponse[]; }
 export interface XingchiKeyCreationStartRequest { readonly mode?: XingchiKeyCreationMode; readonly registration?: XingchiRegistrationRequest; readonly vendorSessionId?: string; }
-export interface XingchiKeyCreationStart { readonly flowId: string; readonly status: "starting"; readonly expiresAt: string; readonly browserAvailable: true; }
+export interface XingchiKeyCreationStart { readonly flowId: string; readonly status: "starting"; readonly expiresAt: string; readonly browserAvailable: boolean; }
 export interface XingchiKeyCreationFlow { readonly flowId: string; readonly status: XingchiKeyCreationStatus; readonly expiresAt: string; readonly accountEmail?: string; readonly vendorSession?: XingchiVendorSessionResponse; readonly errorCode?: string; readonly errorMessage?: string; readonly account?: ProviderAccountResponse; }
 export interface XingchiKeyCreateRequest { readonly name: string; readonly groupId: string; readonly category: XingchiKeyCreationCategoryId; readonly customKey?: string; readonly ipWhitelist?: readonly string[]; readonly quotaUsd?: number; readonly expiresInDays?: number; readonly rateLimit5hUsd?: number; readonly rateLimit1dUsd?: number; readonly rateLimit7dUsd?: number; }
 export interface XingchiKeyCreateResponse { readonly flowId: string; readonly status: "complete"; readonly account: ProviderAccountResponse; readonly createdKeyName: string; }
-export interface XingchiKeyCreationCapability { readonly browserAvailable: boolean; readonly localOnly: true; }
+export interface XingchiKeyCreationCapability { readonly browserAvailable: boolean; readonly localOnly: boolean; readonly remoteBrowserEnabled: boolean; }
+export interface XingchiRemoteBrowserFrame { readonly imageBase64: string; readonly width: number; readonly height: number; }
+export type XingchiRemoteBrowserInput =
+  | { readonly type: "click"; readonly x: number; readonly y: number }
+  | { readonly type: "text"; readonly text: string }
+  | { readonly type: "key"; readonly key: string };
 
 export interface XingchiVendorKeyCandidate {
   readonly id: string;
