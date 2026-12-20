@@ -31,6 +31,14 @@ export interface CompatibilityProfile {
   /** Whether requests to OpenAI/Anthropic-compatible upstream should send official CLI headers. Defaults to true. */
   readonly cli_identity?: boolean;
   /**
+   * Forces the upstream leg to stream (`stream: true` on the wire) even when the
+   * client asked for a buffered response. Some hosts (jarvis, openminds) answer
+   * a non-stream body with 400 `stream_required`; the gateway re-aggregates the
+   * SSE stream into the client's requested shape, so the client contract does
+   * not change. Absent/false leaves the request's own stream flag untouched.
+   */
+  readonly force_stream?: boolean;
+  /**
    * Opts this provider into the gateway identity (`user-agent:
    * `LianRouter/<version>`) instead of official CLI cloaking. Explicit only:
    * Codex/Claude-Code-shaped traffic can never take this path, and unsetting

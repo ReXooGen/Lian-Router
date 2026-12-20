@@ -193,6 +193,11 @@ export function validateCompatibilityProfile(profile: CompatibilityProfile): voi
       throw new GatewayError("invalid_request", 400, "gateway_user_agent must be boolean");
     }
   }
+  if (profile.force_stream !== undefined) {
+    if (typeof profile.force_stream !== "boolean") {
+      throw new GatewayError("invalid_request", 400, "force_stream must be boolean");
+    }
+  }
   if (profile.extra_headers) {
     for (const [rawName, rawValue] of Object.entries(profile.extra_headers)) {
       const name = rawName.toLowerCase();
@@ -343,6 +348,7 @@ export function validateCompatibilityProfile(profile: CompatibilityProfile): voi
     // admit them or every save carrying an icon/credential link 400s.
     iconUrl: true,
     credentialUrl: true,
+    force_stream: true,
   };
   for (const k of Object.keys(profile)) {
     if (!allowed[k]) {

@@ -155,10 +155,10 @@ describe("probe opaque upstream account refusal", () => {
     expect(streams).toEqual([false, true]);
   });
 
-  test("streamed refusal preserves the first error with no second streaming retry", async () => {
+  test("streamed refusal reports the retry's own refusal with no second streaming retry", async () => {
     const { result, streams } = await run([opaque(), opaque("stream refused")], 1, "responses");
     expect(result.ok).toBe(false);
-    expect(result.error).toContain("opaque first");
+    expect(result.error).toContain("stream refused");
     expect(streams).toEqual([false, true]);
   });
   test("nonopaque Responses failures do not gain streamed retries", async () => {

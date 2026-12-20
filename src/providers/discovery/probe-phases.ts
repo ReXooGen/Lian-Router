@@ -389,12 +389,14 @@ export async function resolveProbeAdapter(args: {
           providerWireRow.wireFamilyDefault,
           providerWireRow.compatibilityProfile as CompatibilityProfile | null,
         );
+        const compatibilityProfile = providerWireRow.compatibilityProfile as CompatibilityProfile | null;
         adapter = new OpenAICompatibleAdapter({
           provider_id: providerId as ProviderId,
           base_url: providerWireRow.baseUrl,
           authentication_header_shape: wireProfile.authHeaderShape,
           endpoint_paths_by_wire_family: wireProfile.endpointPathsByWireFamily,
           supported_wire_families: wireProfile.supportedWireFamilies,
+          ...(compatibilityProfile?.force_stream === true ? { force_stream: true } : {}),
         });
       }
     } catch {

@@ -92,7 +92,7 @@ import {
 
 /** An upstream sentence that only ever means "send this as a stream". */
 const STREAM_REQUIRED_RE =
-  /(?:only|not)\s+(?:accept|support)s?\s+stream(?:ing|ed)?|stream(?:ing)?\s+(?:is\s+)?required|(?:please\s+)?(?:set|enable|turn\s+on)\s+["']?stream["']?/i;
+  /(?:only|not)\s+(?:accept|support)s?\s+stream(?:ing|ed)?|stream(?:ing)?\s+(?:is\s+)?required|(?:please\s+)?(?:set|enable|turn\s+on)\s+["']?stream["']?|只接受流式|仅支持流式|流式输出|流式请求/i;
 
 /**
  * An opaque upstream 400 that says nothing about the credential, the account,
@@ -891,11 +891,15 @@ export class ProviderProbingService {
                   },
                 });
                 if (!hasMeaningfulOutput(events)) throw firstError;
-              } catch {
+              } catch (retryError) {
                 events.length = 0;
                 capturedRequest = attemptRequest;
                 Object.assign(providerCapture, firstCapture);
-                throw firstError;
+                // The retry is the attempt that followed the upstream's own
+                // stream instruction; its refusal is the real reason the model
+                // failed (e.g. a paused model id), not the stream_required
+                // hint that triggered this retry.
+                throw retryError;
               }
             }
             if (!hasMeaningfulOutput(events)) throw new Error("probe response content empty");

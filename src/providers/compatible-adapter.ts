@@ -168,6 +168,8 @@ export interface OpenAICompatibleAdapterConfig {
    * (Codex, Claude Code) is untouched.
    */
   readonly gateway_user_agent?: boolean;
+  /** Forces the upstream leg to stream regardless of the client's request flag. */
+  readonly force_stream?: boolean;
   /** Canonical request hook, applied before wire translation. Narrower than
    * `prePayload`: the returned request is what every wire codec serializes. */
   readonly prepareRequest?: (request: CanonicalRequest) => CanonicalRequest;
@@ -257,6 +259,10 @@ export class OpenAICompatibleAdapter extends BaseProviderAdapter {
         target = { ...target, wire_family: "responses", endpoint_path: path };
       }
       if (!request.stream) request = { ...request, stream: true };
+    } else if (this.config.force_stream === true && !request.stream) {
+      // Operator-declared upstream requirement: stream on the wire, re-aggregate
+      // for the client. Only the upstream leg changes.
+      request = { ...request, stream: true };
     }
     return super.dispatch(request, target, context);
   }
