@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.4.40
+
+- Keep `VersionUpdateControl` hook order stable while launcher status loads, preventing React error #310 in the local console.
+
 ## 2.4.39
 
 - Return to the interactive menu after a successful gateway update, without

@@ -31,19 +31,6 @@ export function VersionUpdateControl(): ReactElement {
     : "No compatible update available in the latest check."
     : "Check GitHub for a newer release";
 
-  // A gateway served over HTTP has no launcher to install anything: the update
-  // control belongs to the desktop install, and showing "Check for update" on a
-  // server only offers a button whose install path ends in a terminal command.
-  // The build label stays, because a server still needs to say which version it
-  // is running; only the install affordance is dropped.
-  if (status?.launcher !== true) {
-    return (
-      <div className="brand-subline">
-        <div className="brand-version-badge"><span>{versionLabel(status, DASHBOARD_RELEASE_LABEL)}</span></div>
-      </div>
-    );
-  }
-
   const cancelClose = (): void => {
     clearTimeout(closeTimer.current);
     closeTimer.current = undefined;
@@ -93,6 +80,15 @@ export function VersionUpdateControl(): ReactElement {
       document.removeEventListener("pointerdown", onPointerDown);
     };
   }, [preview]);
+
+  // Hooks must run in the same order before and after the launcher status query resolves.
+  if (status?.launcher !== true) {
+    return (
+      <div className="brand-subline">
+        <div className="brand-version-badge"><span>{versionLabel(status, DASHBOARD_RELEASE_LABEL)}</span></div>
+      </div>
+    );
+  }
 
   return (
     <>
