@@ -86,20 +86,22 @@ export function textInputForValue(value: string): XingchiRemoteBrowserInput | nu
   return { type: "text", text: value.slice(0, REMOTE_TEXT_MAX) };
 }
 
-function framePath(flowId: string): string {
-  return `/quota/xingchi-key-creation-flows/${encodeURIComponent(flowId)}/browser/frame`;
+function framePath(flowId: string, flowBase: string): string {
+  return `/quota/${flowBase}/${encodeURIComponent(flowId)}/browser/frame`;
 }
 
-function inputPath(flowId: string): string {
-  return `/quota/xingchi-key-creation-flows/${encodeURIComponent(flowId)}/browser/input`;
+function inputPath(flowId: string, flowBase: string): string {
+  return `/quota/${flowBase}/${encodeURIComponent(flowId)}/browser/input`;
 }
 
 export function XingchiRemoteBrowser({
   flowId,
   active,
+  flowBase = "xingchi-key-creation-flows",
 }: {
   readonly flowId: string;
   readonly active: boolean;
+  readonly flowBase?: string;
 }): ReactNode {
   const [frame, setFrame] = useState<XingchiRemoteBrowserFrame | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -125,7 +127,7 @@ export function XingchiRemoteBrowser({
     const run = async (): Promise<void> => {
       controller = new AbortController();
       try {
-        const next = await consoleRequest<XingchiRemoteBrowserFrame>(framePath(flowId), {
+        const next = await consoleRequest<XingchiRemoteBrowserFrame>(framePath(flowId, flowBase), {
           signal: controller.signal,
           cache: "no-store",
         });
@@ -164,7 +166,7 @@ export function XingchiRemoteBrowser({
       window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [active, flowId, retry]);
+  }, [active, flowBase, flowId, retry]);
 
   const send = async (input: XingchiRemoteBrowserInput): Promise<void> => {
     if (!active || pendingRef.current) return;
@@ -172,7 +174,7 @@ export function XingchiRemoteBrowser({
     setPending(true);
     setActionError(null);
     try {
-      await consoleRequest<{ readonly ok: true }>(inputPath(flowId), {
+      await consoleRequest<{ readonly ok: true }>(inputPath(flowId, flowBase), {
         method: "POST",
         body: JSON.stringify(input),
       });

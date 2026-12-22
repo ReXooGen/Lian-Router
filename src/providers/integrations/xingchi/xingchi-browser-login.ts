@@ -163,7 +163,7 @@ export interface BrowserLoginOptions {
   readonly onStep?: (step: XingchiLoginStep) => void;
 }
 
-async function freePort(): Promise<number> {
+export async function freePort(): Promise<number> {
   const { promise, resolve, reject } = Promise.withResolvers<number>();
   const server = createServer();
   server.once("error", reject);
@@ -288,13 +288,13 @@ export class Cdp {
   }
 }
 
-function delay(ms: number): Promise<void> {
+export function delay(ms: number): Promise<void> {
   const { promise, resolve } = Promise.withResolvers<void>();
   setTimeout(resolve, ms);
   return promise;
 }
 
-async function waitForTarget(port: number, deadline: number): Promise<string | null> {
+export async function waitForTarget(port: number, deadline: number): Promise<string | null> {
   while (Date.now() < deadline) {
     try {
       const response = await fetch(`http://127.0.0.1:${port}/json`, {
@@ -465,13 +465,13 @@ function readCapturedSession(raw: unknown, email: string): XingchiBrowserLoginSu
   };
 }
 
-interface VirtualDisplay {
+export interface VirtualDisplay {
   readonly identifier: string;
   readonly stop: () => Promise<void>;
 }
 
 /** Kills a detached process and everything it spawned. */
-function killTree(child: ChildProcess | null, signal: NodeJS.Signals = "SIGKILL"): void {
+export function killTree(child: ChildProcess | null, signal: NodeJS.Signals = "SIGKILL"): void {
   const pid = child?.pid;
   if (pid === undefined) return;
   if (process.platform === "win32") {
@@ -541,7 +541,7 @@ async function startVirtualDisplay(): Promise<VirtualDisplay | null> {
  * `taskkill /T /F` on Windows), then reap by profile path as the last resort,
  * then remove the profile once nothing holds it.
  */
-async function closeBrowser(
+export async function closeBrowser(
   cdp: Cdp | null,
   child: ChildProcess | null,
   profile: string,

@@ -251,7 +251,7 @@ export function classifyUpstreamFailure(error: unknown): UpstreamFailurePolicy {
   // already lands in the 500..504 band: the code is what the attempt loop and
   // the operator read, and a later status change must not silently make an
   // empty stop terminal for the whole request.
-  const retryable = !clientPolicyDenial && (error.code === "capability_unsupported" || error.code === "model_not_found" || error.code === "admission_unavailable" || error.code === "capacity_exhausted" || error.code === "accounts_unavailable" || error.code === "quota_exceeded" || error.code === "authentication_failed" || error.code === "proxy_auth_required" || error.code === "upstream_empty_completion" || error.status === 401 || error.status === 403 || error.status === 429 || (error.status >= 500 && error.status <= 504));
+  const retryable = !clientPolicyDenial && (error.code === "capability_unsupported" || error.code === "model_not_found" || error.code === "admission_unavailable" || error.code === "capacity_exhausted" || error.code === "accounts_unavailable" || error.code === "quota_exceeded" || error.code === "authentication_failed" || error.code === "proxy_auth_required" || error.code === "upstream_empty_completion" || error.status === 401 || error.status === 403 || error.status === 429 || (error.status >= 500 && error.status <= 504) || (error.status >= 520 && error.status <= 524));
   return {
     retryable,
     mutatesAccount: error.origin === "upstream" && scope === "account",

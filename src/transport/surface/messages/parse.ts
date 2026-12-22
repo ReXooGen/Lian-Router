@@ -210,8 +210,8 @@ export function prefixMismatchBehavior(value: unknown): "drop_block" | "error" |
   return undefined;
 }
 
-/** Anthropic `thinking.display` values this gateway can forward without a beta. */
-const THINKING_DISPLAY_VALUES: ReadonlySet<string> = new Set(["summarized", "omitted"]);
+/** Anthropic `thinking.display` values this gateway forwards as-is. */
+const THINKING_DISPLAY_VALUES: ReadonlySet<string> = new Set(["summarized", "omitted", "updates"]);
 
 export function parseThinking(
   value: unknown,
@@ -227,13 +227,12 @@ export function parseThinking(
   }
   const display = thinking.display;
   if (display !== undefined && !THINKING_DISPLAY_VALUES.has(String(display))) {
-    // `updates` requires the `thinking-display-updates-2026-08-18` beta, which
-    // this gateway does not negotiate; failing here is clearer than an opaque
-    // upstream 400 on a request that cannot succeed.
-    throw new Error("Messages thinking.display must be summarized or omitted");
+    throw new Error("Messages thinking.display must be summarized, omitted, or updates");
   }
   const displayValue =
-    display === "summarized" || display === "omitted" ? display : undefined;
+    display === "summarized" || display === "omitted" || display === "updates"
+      ? display
+      : undefined;
   const prefixMismatch = prefixMismatchBehavior(thinking.block_binding);
   if (type === "disabled") {
     return {

@@ -176,6 +176,24 @@ export const freepiVendorSessions = pgTable("freepi_vendor_sessions", {
 
 export type FreepiVendorSession = typeof freepiVendorSessions.$inferSelect;
 
+export const zxVendorSessions = pgTable("zx_vendor_sessions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  tenantId: tenantRefRequired(),
+  username: text("username").notNull(),
+  email: text("email"),
+  accessCiphertext: bytea("access_ciphertext").notNull(),
+  webCookieCiphertext: bytea("web_cookie_ciphertext"),
+  webUserId: text("web_user_id"),
+  /** `unknown` until a probe runs; `expired` once www.12zx.net stops accepting the cookie. */
+  webCookieState: text("web_cookie_state").notNull().default("unknown"),
+  webCookieCheckedAt: timestamp("web_cookie_checked_at", { withTimezone: true }),
+  connectedAt: timestamp("connected_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  uniqueIndex("zx_vendor_sessions_tenant_username_uidx").on(table.tenantId, table.username),
+]);
+export type ZxVendorSession = typeof zxVendorSessions.$inferSelect;
+
 export const providerAccounts = pgTable("provider_accounts", {
   id: uuid("id").primaryKey().defaultRandom(),
   providerId: text("provider_id")
@@ -188,6 +206,7 @@ export const providerAccounts = pgTable("provider_accounts", {
   /** Xingchi accounts selected for the preferred routing tier; siblings remain fallback. */
   isPrimary: boolean("is_primary").notNull().default(false),
   vendorSessionId: uuid("vendor_session_id").references(() => xingchiVendorSessions.id, { onDelete: "set null" }),
+  zxVendorSessionId: uuid("zx_vendor_session_id").references(() => zxVendorSessions.id, { onDelete: "set null" }),
   /** Authoritative vendor identity, populated only by official create/import/refresh. */
   vendorKeyId: text("vendor_key_id"),
   vendorGroupId: text("vendor_group_id"),
@@ -864,6 +883,7 @@ export interface ConsoleSettingsPreferences {
    * morning claim would be a surprise, not a convenience.
    */
   xingchiAutoClaim?: boolean;
+  zxAutoClaim?: boolean;
 }
 
 export const consoleSettings = pgTable("console_settings", {

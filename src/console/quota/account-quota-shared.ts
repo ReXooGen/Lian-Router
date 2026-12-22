@@ -2,6 +2,7 @@ import type { XingchiKeyCreationDependencies } from "./xingchi-key-creation";
 import type { ConsoleAccessResolver } from "../auth/access";
 import type { XingchiAccessTokenStore } from "../../providers/integrations/xingchi/xingchi-vendor-session-store";
 import type { FreepiVendorSessionStore } from "../../providers/integrations/freepi/freepi-vendor-session-store";
+import type { ZxQuotaRouteDeps } from "./zx-quota";
 import type { AuditRecorder } from "../auth/service";
 import { markClineApiKeyCredential } from "../../providers/integrations/cline/cline-quota";
 import type { QuotaRefreshDeps } from "./quota-refresh";
@@ -24,6 +25,7 @@ export interface AccountQuotaRoutesDeps extends QuotaRefreshDeps {
   readonly freepiVendorSessions?: FreepiVendorSessionStore;
   /** Injected so a freepi read can be stubbed in tests. */
   readonly freepiFetcher?: typeof fetch;
+  readonly zxQuota?: ZxQuotaRouteDeps;
 }
 
 export const ACCOUNT_STATUSES = ["active", "degraded", "cooldown", "disabled"] as const;

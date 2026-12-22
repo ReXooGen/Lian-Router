@@ -46,6 +46,7 @@ describe("registry endpoint map ↔ model catalog parity", () => {
         "perplexity",
         "perplexity-agent",
         "xingchi",
+        "zx",
         "zcode",
       ].sort(),
     );

@@ -242,6 +242,7 @@ export async function registerByokProviders(
             ? { streaming_usage_mode: compatibilityProfile.streaming_usage_mode }
             : {}),
           ...(compatibilityProfile?.force_stream === true ? { force_stream: true } : {}),
+          ...(compatibilityProfile?.prompt_caching === false ? { supports_prompt_caching: false } : {}),
           ...(compatibilityProfile?.structured_output
             ? { structured_output: compatibilityProfile.structured_output }
             : {}),

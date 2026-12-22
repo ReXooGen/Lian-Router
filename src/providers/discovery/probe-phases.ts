@@ -397,6 +397,7 @@ export async function resolveProbeAdapter(args: {
           endpoint_paths_by_wire_family: wireProfile.endpointPathsByWireFamily,
           supported_wire_families: wireProfile.supportedWireFamilies,
           ...(compatibilityProfile?.force_stream === true ? { force_stream: true } : {}),
+          ...(compatibilityProfile?.prompt_caching === false ? { supports_prompt_caching: false } : {}),
         });
       }
     } catch {

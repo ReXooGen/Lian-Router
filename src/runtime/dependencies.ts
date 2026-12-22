@@ -36,6 +36,8 @@ import { NetworkPoolSelector } from "../network/pool/selector";
 import { ScheduledTaskRegistry } from "../workers/tasks";
 import { quotaRefreshSweep } from "../workers/quota-refresh-worker";
 import { registerXingchiAutoClaimTask } from "../workers/xingchi-auto-claim";
+import { registerZxAutoClaimTask } from "../workers/zx-auto-claim";
+import { registerZxCookieHealthTask } from "../workers/zx-cookie-health";
 import { createAccountSecretResolver } from "../providers/operations/provider-credential-service";
 import { quotaCacheSize } from "../console/quota/quota-cache";
 import { preferencesReaderFor } from "../transport/dispatch/attempt-finalize";
@@ -291,6 +293,10 @@ export async function buildProductionDeps(): Promise<ProductionDeps> {
   // registers outside the console block and keeps working on a Redis-less
   // deployment that still has accounts configured.
   registerXingchiAutoClaimTask(scheduledTasks, db);
+  registerZxAutoClaimTask(scheduledTasks, db);
+  // Stored 12ZX web cookies die silently; this sweep labels them expired before
+  // an operator discovers it by failing a points conversion.
+  registerZxCookieHealthTask(scheduledTasks, db);
   // The scheduled tasks are registered here but started by the caller once the
   // listener is actually serving (`main.ts`). Starting them inside this builder
   // would let the first tick — the lease sweep, the health sweep — run against

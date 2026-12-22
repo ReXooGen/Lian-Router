@@ -4,7 +4,7 @@ import { ConsoleDomainError } from "../../shared/errors";
 import { parseCustomProviderId, isBundledProviderId, type ModelDefinition, type ProviderRegistry } from "../../../providers/provider-registry";
 import { globalOrOwnedBy, ownedByOnly } from "../../../persistence/tenant-scope";
 import type { LianRouterDatabase } from "../../../persistence/postgres";
-import { models, networkPools, providerAccounts, providers, telemetryEvents, telemetryUsageTotals, tenantDisabledModels, xingchiVendorSessions } from "../../../persistence/schema";
+import { models, networkPools, providerAccounts, providers, telemetryEvents, telemetryUsageTotals, tenantDisabledModels, xingchiVendorSessions, zxVendorSessions } from "../../../persistence/schema";
 import type { WireFamily } from "../../../transport/canonical-model";
 import { listAccountHealthEvents, recoverAccount, type AccountHealthEventRecord } from "../../../providers/operations/account-health-service";
 import { encryptCredential, hashSecret } from "../../../security/crypto";
@@ -736,6 +736,9 @@ export class DrizzleProviderCatalogStore implements ProviderCatalogStore {
     providerId: string,
     request: CreateProviderAccountRequest,
   ): Promise<ProviderAccountResponse> {
+    if (request.zxVendorSessionId != null) {
+      throw new ConsoleDomainError("invalid_request", 400, "ZX session metadata can only be recorded by official key provisioning");
+    }
     if (request.vendorKeyId != null || request.vendorGroupId != null || request.vendorGroupName != null) {
       throw new ConsoleDomainError("invalid_request", 400, "Vendor metadata can only be recorded by official Xingchi provisioning");
     }
@@ -748,6 +751,34 @@ export class DrizzleProviderCatalogStore implements ProviderCatalogStore {
     }
     const metadata = this.validateXingchiMetadata(request);
     return this.insertAccount(tenantId, "xingchi", request, metadata);
+  }
+
+  async createZxKeyAccount(tenantId: string, request: CreateProviderAccountRequest): Promise<ProviderAccountResponse> {
+    if (request.credentialKind !== "api_key" || typeof request.zxVendorSessionId !== "string" || !request.zxVendorSessionId || request.secret.length === 0) {
+      throw new ConsoleDomainError("invalid_request", 400, "An owned 12ZX session is required to add a key");
+    }
+    const [session] = await this.db.select({ email: zxVendorSessions.email }).from(zxVendorSessions)
+      .where(and(eq(zxVendorSessions.id, request.zxVendorSessionId), eq(zxVendorSessions.tenantId, tenantId))).limit(1);
+    if (!session) throw new ConsoleDomainError("vendor_session_not_found", 404, "12ZX session not found");
+    validateAccountMaxInflight(request.maxInflight);
+    try {
+      const rows = await this.db.insert(providerAccounts).values({
+        providerId: "zx", tenantId, label: request.label ?? "12ZX API key",
+        credentialCiphertext: encryptCredential(request.secret), credentialFingerprint: hashSecret(request.secret),
+        credentialKind: "api_key", zxVendorSessionId: request.zxVendorSessionId,
+        vendorKeyId: request.vendorKeyId ?? null, accountEmail: session.email,
+        maxInflight: request.maxInflight ?? null, networkPoolId: request.networkPoolId ?? null,
+        bypassProxy: request.bypassProxy ?? false, status: "active",
+      }).returning();
+      const row = rows[0];
+      if (!row) throw new Error("12ZX provider account was not created");
+      const [account] = await this.accountsWithUsage(tenantId, [row]);
+      if (!account) throw new Error("12ZX provider account could not be mapped");
+      return account;
+    } catch (error) {
+      if (isUniqueViolation(error)) throw new ConsoleDomainError("provider_account_duplicate", 409, "This 12ZX API key is already linked");
+      throw error;
+    }
   }
 
   private validateXingchiMetadata(value: Pick<CreateProviderAccountRequest, "vendorKeyId" | "vendorGroupId" | "vendorGroupName" | "secret">): XingchiKeyMetadata {
@@ -855,6 +886,7 @@ export class DrizzleProviderCatalogStore implements ProviderCatalogStore {
     if (patch.systemPrompt !== undefined) set.systemPrompt = patch.systemPrompt;
     if (patch.secret !== undefined) {
       set.credentialCiphertext = encryptCredential(patch.secret);
+      if (providerId === "zx") set.zxVendorSessionId = null;
       set.credentialFingerprint =
         patch.secret.length === 0 ? null : hashSecret(patch.secret);
       // A replacement credential cannot inherit authoritative metadata from the previous key.
@@ -955,6 +987,7 @@ export class DrizzleProviderCatalogStore implements ProviderCatalogStore {
       label: row.label,
       accountEmail: row.accountEmail ?? null,
       vendorSessionId: row.vendorSessionId ?? null,
+      zxVendorSessionId: row.providerId === "zx" ? row.zxVendorSessionId ?? null : null,
       vendorKeyId: row.providerId === "xingchi" && row.credentialKind === "api_key" && row.vendorSessionId ? normalizeXingchiVendorId(row.vendorKeyId) : null,
       vendorGroupId: row.providerId === "xingchi" && row.credentialKind === "api_key" && row.vendorSessionId && normalizeXingchiVendorId(row.vendorKeyId) ? normalizeXingchiVendorId(row.vendorGroupId) : null,
       vendorGroupName: row.providerId === "xingchi" && row.credentialKind === "api_key" && row.vendorSessionId && normalizeXingchiVendorId(row.vendorKeyId) && normalizeXingchiVendorId(row.vendorGroupId) ? sanitizeXingchiVendorGroupName(row.vendorGroupName) : null,

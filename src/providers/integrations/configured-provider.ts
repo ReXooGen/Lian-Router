@@ -67,6 +67,13 @@ export interface ApiKeyProviderSpec {
   /** `false` drops OpenAI prompt-cache controls from the payload (OpenCode). */
   readonly promptCache?: boolean;
   /**
+   * Forces the upstream leg to stream even when the client asked for a
+   * buffered response. 12ZX answers some non-stream bodies with a flaky 400
+   * `request_rejected`; the gateway re-aggregates the SSE stream into the
+   * client's requested shape.
+   */
+  readonly force_stream?: boolean;
+  /**
    * Whether streamed calls ask the upstream for a usage frame.
    *
    * The shared factory injects an OpenAI-shaped `stream_options` unless this is
@@ -114,6 +121,7 @@ export function createApiKeyAdapter(
         ? {}
         : { presents_credential: spec.presentsCredential }),
       ...(spec.promptCache === false ? { supports_prompt_caching: false } : {}),
+      ...(spec.force_stream === true ? { force_stream: true } : {}),
       ...(spec.streaming_usage_mode === undefined
         ? {}
         : { streaming_usage_mode: spec.streaming_usage_mode }),

@@ -93,6 +93,14 @@ export const queryKeys = {
         "health-events",
       ] as const,
   },
+  zx: {
+    balance: ["console", "quota", "zx", "balance"] as const,
+    sessions: ["console", "quota", "zx", "sessions"] as const,
+    autoClaim: ["console", "quota", "zx", "auto-claim"] as const,
+    loginCapabilities: ["console", "quota", "zx", "login-capabilities"] as const,
+    loginFlow: (flowId: string) => ["console", "quota", "zx", "login-flow", flowId] as const,
+    renewFlow: (flowId: string) => ["console", "quota", "zx", "renew-flow", flowId] as const,
+  },
   modelRouting: {
     all: ["console", "model-routing"] as const,
     aliases: ["console", "model-routing", "aliases"] as const,

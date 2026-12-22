@@ -10,6 +10,7 @@ import type { ProviderModelDiscovery } from "./discovery/discovery-types";
 import { fetchOpenAICompatibleModels } from "./discovery/openai-model-discovery";
 import { FREEPI_ENDPOINTS } from "./integrations/freepi/freepi-onboarding-config";
 import { XINGCHI_API_BASE_URL } from "./integrations/xingchi/xingchi-onboarding-config";
+import { ZX_SPEC } from "./integrations/zx";
 import { ompIdentityHeaders } from "./operations/custom-cli-headers";
 import { CLAUDE_CODE_SYSTEM_INSTRUCTION } from "./integrations/claude-code/claude-cch";
 
@@ -465,6 +466,21 @@ export const PROVIDER_CAPABILITIES = {
     // Token-plan keys are cluster-specific; discovery runs against the bundled
     // SGP origin, the same one this row dispatches to.
     loadModelDiscovery: openAIModelDiscovery("xiaomitp", { headers: (credential) => ({ authorization: `Bearer ${credential}` }) }),
+  },
+  zx: {
+    endpointPathsByWireFamily: { responses: "/v1/responses" },
+    loadAdapter: async () => createApiKeyAdapter(ZX_SPEC),
+    loadModelDiscovery: async () => async ({ credential, fetcher }) => {
+      const models = await fetchOpenAICompatibleModels({
+        baseUrl: "https://api.12zx.net/v1",
+        providerId: "zx",
+        headers: { authorization: `Bearer ${credential}` },
+        ...(fetcher ? { fetcher } : {}),
+      });
+      return models?.map(model => ({ ...model, wireFamily: "responses", endpointPath: "/v1/responses" })) ?? null;
+    },
+    modelDiscoveryRequiresCredential: true,
+    modelDiscoveryMode: "merge",
   },
   xingchi: {
     // Canonical Xingchi adapter. The metadata base is the bare origin and these

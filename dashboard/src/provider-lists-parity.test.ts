@@ -52,7 +52,7 @@ describe("dashboard/backend parity — hand-maintained provider lists", () => {
   test("no free-tier set names an unknown provider", () => {
     const source = readFileSync(join(here, "routes/Providers.tsx"), "utf8");
     const known = new Set(bundled);
-    expect(parseSetIds(source, "const FREE_AVAILABLE_IDS = new Set([")).toContain("freepi");
+    expect(parseSetIds(source, "const FREE_AVAILABLE_IDS = new Set([" )).toContain("freepi");
     for (const marker of [
       "const FREE_LIMITED_IDS = new Set([",
       "const FREE_AVAILABLE_IDS = new Set([",

@@ -198,6 +198,11 @@ export function validateCompatibilityProfile(profile: CompatibilityProfile): voi
       throw new GatewayError("invalid_request", 400, "force_stream must be boolean");
     }
   }
+  if (profile.prompt_caching !== undefined) {
+    if (typeof profile.prompt_caching !== "boolean") {
+      throw new GatewayError("invalid_request", 400, "prompt_caching must be boolean");
+    }
+  }
   if (profile.extra_headers) {
     for (const [rawName, rawValue] of Object.entries(profile.extra_headers)) {
       const name = rawName.toLowerCase();
@@ -349,6 +354,7 @@ export function validateCompatibilityProfile(profile: CompatibilityProfile): voi
     iconUrl: true,
     credentialUrl: true,
     force_stream: true,
+    prompt_caching: true,
   };
   for (const k of Object.keys(profile)) {
     if (!allowed[k]) {
@@ -462,6 +468,7 @@ export interface CreateProviderAccountRequest {
   networkPoolId?: string | null;
   bypassProxy?: boolean;
   vendorSessionId?: string | null;
+  zxVendorSessionId?: string | null;
   /** Internal official Xingchi provisioning only; public account creation rejects claims. */
   vendorKeyId?: string | null;
   vendorGroupId?: string | null;
@@ -514,6 +521,7 @@ export interface ProviderAccountResponse {
   maxInflight: number | null;
   /** Tenant-scoped Xingchi dashboard identity that owns this key, if linked. */
   vendorSessionId?: string | null;
+  zxVendorSessionId?: string | null;
   /** Authoritative official vendor IDs; unknown legacy metadata remains null. */
   vendorKeyId?: string | null;
   vendorGroupId?: string | null;
@@ -750,6 +758,7 @@ export interface ProviderCatalogStore {
   ): Promise<ProviderAccountResponse>;
   /** Internal official provisioning boundary, never exposed by the generic account route. */
   createXingchiKeyAccount?(tenantId: string, request: CreateProviderAccountRequest): Promise<ProviderAccountResponse>;
+  createZxKeyAccount?(tenantId: string, request: CreateProviderAccountRequest): Promise<ProviderAccountResponse>;
   /** Exact owned session + full credential match; never links a previously unlinked leaf. */
   reconcileXingchiKeyMetadata?(
     tenantId: string,

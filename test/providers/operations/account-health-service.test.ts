@@ -688,6 +688,106 @@ describe("Account Error Classifier", () => {
     expect(res.status).toBe("cooldown");
     expect(res.retryAt).not.toBeNull();
   });
+
+  test("12ZX's 403 INSUFFICIENT_BALANCE cools down instead of disabling the account", () => {
+    const res = classifyAccountError(new Error("Insufficient account balance"), {
+      origin: "upstream",
+      scope: "account",
+      credentialEvidence: true,
+      providerCode: "INSUFFICIENT_BALANCE",
+      statusCode: 403,
+    });
+    expect(res.category).toBe("quota_exhausted");
+    expect(res.status).toBe("cooldown");
+    expect(res.mutatesAccount).toBe(true);
+  });
+
+  test("12ZX's transient INSUFFICIENT_BALANCE cools for 60s instead of an hour", () => {
+    const res = classifyAccountError(new Error("Insufficient account balance"), {
+      origin: "upstream",
+      scope: "account",
+      credentialEvidence: true,
+      providerId: "zx",
+      providerCode: "INSUFFICIENT_BALANCE",
+      statusCode: 403,
+    });
+    expect(res.category).toBe("quota_exhausted");
+    expect(res.status).toBe("cooldown");
+    expect(res.cooldownMs).toBe(60_000);
+    expect(res.mutatesAccount).toBe(true);
+  });
+
+  test("another provider's INSUFFICIENT_BALANCE keeps the generic quota cooldown", () => {
+    const res = classifyAccountError(new Error("Insufficient account balance"), {
+      origin: "upstream",
+      scope: "account",
+      credentialEvidence: true,
+      providerId: "other",
+      providerCode: "INSUFFICIENT_BALANCE",
+      statusCode: 403,
+    });
+    expect(res.cooldownMs).toBe(3_600_000);
+  });
+
+  test("12ZX's per-account concurrency 429 cools for 2s, not the 15-minute rate-limit default", () => {
+    const res = classifyAccountError(
+      new Error("并发请求过多，当前账户总并发上限为 1，请稍后重试 (request id: 2026122207581915075780243903969)"),
+      {
+        origin: "upstream",
+        scope: "account",
+        credentialEvidence: true,
+        providerId: "zx",
+        statusCode: 429,
+      },
+    );
+    expect(res.category).toBe("rate_limit_transient");
+    expect(res.status).toBe("cooldown");
+    expect(res.cooldownMs).toBe(2_000);
+    expect(res.mutatesAccount).toBe(true);
+  });
+
+  test("12ZX's upstream-busy 429 also uses the short concurrency backoff", () => {
+    const res = classifyAccountError(
+      new Error("当前请求较多，请稍后重试 (request id: 2026122207445877715733985978092)"),
+      {
+        origin: "upstream",
+        scope: "account",
+        credentialEvidence: true,
+        providerId: "zx",
+        statusCode: 429,
+      },
+    );
+    expect(res.cooldownMs).toBe(2_000);
+  });
+
+  test("Xingchi's queue-full 429 cools for 2s, not the 15-minute default", () => {
+    const res = classifyAccountError(
+      new Error("Provider rate limit: Too many pending requests, please retry later"),
+      {
+        origin: "upstream",
+        scope: "account",
+        credentialEvidence: true,
+        providerId: "xingchi",
+        providerCode: "gateway_queue_full",
+        statusCode: 429,
+      },
+    );
+    expect(res.category).toBe("rate_limit_transient");
+    expect(res.status).toBe("cooldown");
+    expect(res.cooldownMs).toBe(2_000);
+    expect(res.mutatesAccount).toBe(true);
+  });
+
+  test("a generic rate-limit 429 keeps the 15-minute default", () => {
+    const res = classifyAccountError(new Error("Rate limit exceeded, too many requests"), {
+      origin: "upstream",
+      scope: "account",
+      credentialEvidence: true,
+      providerId: "zx",
+      statusCode: 429,
+    });
+    expect(res.cooldownMs).toBe(15 * 60 * 1000);
+  });
 });
 });
 

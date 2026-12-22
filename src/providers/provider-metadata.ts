@@ -31,6 +31,12 @@ export interface CompatibilityProfile {
   /** Whether requests to OpenAI/Anthropic-compatible upstream should send official CLI headers. Defaults to true. */
   readonly cli_identity?: boolean;
   /**
+   * Whether this provider accepts OpenAI prompt-cache controls on its wire.
+   * Defaults to true; false drops `prompt_cache_key` and the explicit
+   * `prompt_cache_breakpoint` markers that some upstreams reject with 400.
+   */
+  readonly prompt_caching?: boolean;
+  /**
    * Forces the upstream leg to stream (`stream: true` on the wire) even when the
    * client asked for a buffered response. Some hosts (jarvis, openminds) answer
    * a non-stream body with 400 `stream_required`; the gateway re-aggregates the
@@ -103,6 +109,7 @@ const RAW_BUNDLED_PROVIDER_METADATA = [
   // joins `/v1/...` paths onto it; a `/v1` base would project `/responses` for
   // every catalog row and dispatch it at the origin root.
   { id: "xingchi", displayName: "Xingchi", baseUrl: "https://api.xingchiapi.com", wireFamilyDefault: "responses" },
+  { id: "zx", displayName: "12ZX", baseUrl: "https://api.12zx.net", wireFamilyDefault: "responses" },
   // Freepi chat, responses and messages all carry /v1 in the endpoint path.
   { id: "freepi", displayName: "Freepi", baseUrl: "https://inference.freepi.ai", wireFamilyDefault: "chat" },
   // Freepi CLI: the same vendor, but the origin that accepts the CLI's

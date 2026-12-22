@@ -60,6 +60,7 @@ import {
   supportsXingchiBalance,
 } from "./provider-detail/XingchiBalanceCard";
 import { FreepiCard, FreepiAccounts, FreepiSignIn, supportsFreepi } from "./provider-detail/FreepiCard";
+import { ZxBalanceCard, supportsZx } from "./provider-detail/ZxBalanceCard";
 import { AutoClawTokenDialog } from "./provider-detail/AutoClawTokenDialog";
 import { AddModelModal, ModelGrid } from "./provider-detail/Models";
 import { ModelGroupsDialog } from "./provider-detail/ModelGroupsDialog";
@@ -659,6 +660,7 @@ export default function ProviderDetail(): ReactNode {
       {supportsXingchiBalance(id) ? (
         <XingchiBalanceCard providerId={id} providerAccounts={accounts} />
       ) : null}
+      {supportsZx(id) ? <ZxBalanceCard providerId={id} /> : null}
 
       {/* Freepi's advertised models are separate from the routable registry. */}
       {supportsFreepi(id) ? (

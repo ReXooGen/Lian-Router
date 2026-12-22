@@ -210,6 +210,7 @@ const EXPECTED: Readonly<Record<string, ExpectedDiscovery>> = {
   // bearer key. The bundled base is the bare origin, so discovery normalizes to
   // the vendor's `/v1` root before joining `/models`.
   xingchi: { url: "https://api.xingchiapi.com/v1/models", authHeader: "authorization" },
+  zx: { url: "https://api.12zx.net/v1/models", authHeader: "authorization" },
   // Freepi's credential-scoped roster always lives under /v1, even on a bare base.
   freepi: { url: "https://inference.freepi.ai/v1/models", authHeader: "authorization" },
   // The CLI origin publishes its roster publicly: discovery reads the same
@@ -473,7 +474,7 @@ describe("discovery never registers a model on a wire the adapter rejects", () =
 
   test("Codex and Muse pin their ids to the Responses wire", async () => {
     const registry = createDefaultProviderRegistry();
-    for (const providerId of ["codex", "muse"]) {
+    for (const providerId of ["codex", "muse", "zx"]) {
       const discovery = await registry.resolveModelDiscovery(providerId);
       if (discovery === undefined) throw new Error(`${providerId} has no discovery`);
       const models = await discovery({

@@ -31,6 +31,23 @@ const DEFAULT_QUOTA_COOLDOWN_MS = resolveAccountQuotaCooldownMs;
 const MODEL_CAPACITY_COOLDOWN_MS = resolveAccountModelCapacityCooldownMs;
 const TRANSIENT_ERROR_COOLDOWN_MS = resolveAccountTransientCooldownMs;
 /**
+ * 12ZX answers HTTP 403 `INSUFFICIENT_BALANCE` ("Insufficient account balance")
+ * sporadically while the account's balance and key expiry are healthy; its own
+ * request log records those calls as "result temporarily unconfirmed" with
+ * zero quota charged. A full 1h quota cooldown parked both accounts on the
+ * first bad response and every later request read `503 ... no available
+ * account (2 candidate(s) unusable: cooldown)`. Keep the exclusion brief so a
+ * single vendor hiccup costs seconds, not an hour.
+ */
+const ZX_TRANSIENT_QUOTA_COOLDOWN_MS = 60_000;
+/**
+ * 12ZX allows one in-flight request per account and answers overlapping calls
+ * with 429 `并发请求过多，当前账户总并发上限为 1`. That clears the moment
+ * the sibling request finishes, so it must not use the 15-minute generic
+ * rate-limit backoff.
+ */
+const ZX_CONCURRENCY_COOLDOWN_MS = 2_000;
+/**
  * Backoff for a failure no rule matched. Short on purpose: an unclassified
  * error is more likely a new upstream shape than a broken account, so the
  * account returns to rotation quickly instead of parking in `degraded`.
@@ -231,6 +248,14 @@ export function classifyAccountError(
     providerCode === "insufficient_quota" ||
     providerCode === "quota_exceeded" ||
     providerCode === "subscription:free-usage-exhausted" ||
+    // 12ZX answers a depleted account with HTTP 403 + code
+    // INSUFFICIENT_BALANCE ("Insufficient account balance"). That is a
+    // funding/quota verdict, not a rejected credential: disabling the account
+    // threw away the vendor session link and left the provider with zero
+    // usable accounts until an operator re-enabled it manually.
+    providerCode === "insufficient_balance" ||
+    lower.includes("insufficient_balance") ||
+    lower.includes("insufficient account balance") ||
     lower.includes("insufficient_quota") ||
     lower.includes("quota_exceeded") ||
     lower.includes("quota used up") ||
@@ -354,9 +379,17 @@ export function classifyAccountError(
       lower.includes("rolling 24-hour") ||
       lower.includes("rolling 24 hour");
     const statedCooldown = messageCooldown ?? headerCooldown;
+    const providerId = options?.providerId?.trim().toLowerCase() ?? "";
+    const zxTransientBalance =
+      providerId === "zx" &&
+      (providerCode === "insufficient_balance" ||
+        lower.includes("insufficient_balance") ||
+        lower.includes("insufficient account balance"));
     const cooldownMs = grokFreeTier
       ? Math.max(statedCooldown ?? 0, GROK_QUOTA_COOLDOWN_MS)
-      : (statedCooldown ?? DEFAULT_QUOTA_COOLDOWN_MS());
+      : zxTransientBalance
+        ? Math.min(statedCooldown ?? ZX_TRANSIENT_QUOTA_COOLDOWN_MS, ZX_TRANSIENT_QUOTA_COOLDOWN_MS)
+        : (statedCooldown ?? DEFAULT_QUOTA_COOLDOWN_MS());
     // The caller records against the concrete account that just failed
     // upstream, so a provider-scoped quota error still cools THAT account
     // down (enables fallback to the next account). Local-origin quota must
@@ -382,7 +415,21 @@ export function classifyAccountError(
     lower.includes("tpm limit") ||
     lower.includes("rpm limit");
   if (rateSignal) {
-    const cooldownMs = headerCooldown ?? messageCooldown ?? DEFAULT_RATE_LIMIT_COOLDOWN_MS();
+    // A concurrency-ceiling rejection clears the instant the overlapping
+    // request finishes; a 15-minute cooldown for it parked the only working
+    // model. Scope the short backoff to messages that actually name a
+    // concurrency / upstream-busy condition.
+    // Xingchi's shared gateway answers a full queue with 429
+    // `gateway_queue_full` / "Too many pending requests, please retry later".
+    // That is a momentary backlog, not an account's 15-minute window: cooling
+    // every account for 15m turned one burst into "5 candidate(s) unusable".
+    const concurrencyLimited =
+      /并发|concurren|当前请求较多|too many concurrent|gateway_queue_full|too many pending|pending requests/i.test(
+        message,
+      ) || providerCode === "gateway_queue_full";
+    const cooldownMs = concurrencyLimited
+      ? Math.min(headerCooldown ?? ZX_CONCURRENCY_COOLDOWN_MS, ZX_CONCURRENCY_COOLDOWN_MS)
+      : headerCooldown ?? messageCooldown ?? DEFAULT_RATE_LIMIT_COOLDOWN_MS();
     // Same per-account reasoning as quota above: the failing account (or
     // its model, when modelId is present) backs off so routing tries the
     // next candidate instead of hammering the same key.
@@ -424,7 +471,8 @@ export function classifyAccountError(
   }
 
   const serverSignal =
-    (statusCode !== null && statusCode >= 500 && statusCode <= 504) ||
+    (statusCode !== null &&
+      ((statusCode >= 500 && statusCode <= 504) || (statusCode >= 520 && statusCode <= 524))) ||
     lower.includes("timeout") ||
     lower.includes("abort") ||
     lower.includes("econnrefused") ||

@@ -570,6 +570,19 @@ describe("F2/F3/F4/F19 Messages thinking", () => {
     });
   });
 
+  test("accepts Claude Code's thinking.display updates instead of failing the request", () => {
+    const parsed = adapter.parse({
+      model: "fosta/claude-opus-5-5",
+      max_tokens: 128000,
+      messages: [{ role: "user", content: "hi" }],
+      thinking: { type: "adaptive", display: "updates" },
+    });
+    expect(parsed.reasoning).toMatchObject({
+      thinking_type: "adaptive",
+      display: "updates",
+    });
+  });
+
   test("folds output_config effort/task_budget into the reasoning intent", () => {
     const parsed = adapter.parse({
       model: "claude-4-6-sonnet",

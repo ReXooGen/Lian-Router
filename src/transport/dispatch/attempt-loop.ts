@@ -58,6 +58,64 @@ import {
  */
 export const MAX_EGRESS_FAILOVERS = 8;
 
+/**
+ * Same-candidate retries for upstream faults that clear on their own.
+ *
+ * A Cloudflare edge 5xx (520–524) or an upstream 500–504 is a failed dial or a
+ * broken origin response, not a statement about the credential; with one or
+ * two candidates the request used to end on the first one while another
+ * attempt seconds later would have succeeded. The provider's per-account
+ * concurrency 429 and 12ZX's flaky `INSUFFICIENT_BALANCE` 403 belong to the
+ * same class: the account is healthy, the timing was wrong.
+ */
+export const MAX_SAME_CANDIDATE_RETRIES = 2;
+const SAME_CANDIDATE_RETRY_DELAY_MS = [1_000, 2_000] as const;
+
+/**
+ * True for an upstream failure worth retrying on the same candidate before
+ * moving on.
+ */
+export function isSameCandidateRetryable(error: unknown): boolean {
+  if (!(error instanceof GatewayError) || error.origin !== "upstream") return false;
+  // Only rejections that never produced a generation qualify: the provider
+  // answered with an HTTP status (`providerStatus`) or an edge HTML error page
+  // (`upstreamStatus`). A 502 carrying neither is a post-acceptance stream
+  // break whose prompt tokens are already billed; retrying it would
+  // double-commit the estimate.
+  const providerStatus =
+    typeof error.details.providerStatus === "number"
+      ? error.details.providerStatus
+      : typeof error.details.upstreamStatus === "number"
+        ? error.details.upstreamStatus
+        : null;
+  if (providerStatus === null) return false;
+  if (
+    (providerStatus >= 500 && providerStatus <= 504) ||
+    (providerStatus >= 520 && providerStatus <= 524)
+  )
+    return true;
+  if (providerStatus === 429) {
+    const providerCode =
+      typeof error.details.providerCode === "string" ? error.details.providerCode.toLowerCase() : "";
+    return (
+      providerCode === "gateway_queue_full" ||
+      /并发|concurren|当前请求较多|too many concurrent|too many pending|pending requests/i.test(error.message)
+    );
+  }
+  if (providerStatus === 403) {
+    const providerId =
+      typeof error.details.providerId === "string" ? error.details.providerId.toLowerCase() : "";
+    const providerCode =
+      typeof error.details.providerCode === "string" ? error.details.providerCode.toLowerCase() : "";
+    return (
+      providerId === "zx" &&
+      (providerCode === "insufficient_balance" ||
+        /insufficient (account )?balance/i.test(error.message))
+    );
+  }
+  return false;
+}
+
 /** Route-specific preconditions resolved for one candidate before its leases are taken. */
 interface PreparedAttempt<TAdapter> {
   readonly credential: ResolvedCredential;
@@ -137,6 +195,9 @@ export async function runAttemptLoop<TResult, TAdapter>(
   // slot after the cooldown flag picks a different exit. Keyed by candidate
   // index so the bound does not leak between candidates.
   const egressFailovers = new Map<number, number>();
+  // Same-candidate transient retries, keyed by candidate index so the bound
+  // does not leak between candidates.
+  const sameCandidateRetries = new Map<number, number>();
   for (let index = 0; index < candidates.length; index += 1) {
     const candidate = candidates[index];
     if (!candidate) continue;
@@ -226,10 +287,16 @@ export async function runAttemptLoop<TResult, TAdapter>(
         (isNetworkScopedRateLimit(error) || isPoolConnectFailure(error)) &&
         (candidate.network_pool_ids?.length ?? 0) > 1 &&
         (egressFailovers.get(index) ?? 0) < MAX_EGRESS_FAILOVERS;
+      const sameCandidateRetry =
+        !cancelled &&
+        !candidateScopedRefusal &&
+        !egressFailover &&
+        isSameCandidateRetryable(surfacedError) &&
+        (sameCandidateRetries.get(index) ?? 0) < MAX_SAME_CANDIDATE_RETRIES;
       const terminalAttempt =
         cancelled ||
         (!isRetryableFailure(error) && !candidateScopedRefusal) ||
-        (index === candidates.length - 1 && !egressFailover);
+        (index === candidates.length - 1 && !egressFailover && !sameCandidateRetry);
       // Token consumption starts when the provider accepts the request. A
       // rejected request (an HTTP error status, recorded as `providerStatus` by
       // the upstream status mappers) or a transport failure that never
@@ -322,9 +389,21 @@ export async function runAttemptLoop<TResult, TAdapter>(
         metrics.proxy_requests_total.inc(1, { status: cancelled ? "cancelled" : "failed" });
         throw surfacedError;
       }
-      // A local refusal never touched an upstream, so there is nothing to back
-      // off from: advancing immediately is the point of reaching the sibling.
-      if (!candidateScopedRefusal) retryDelayMs = fallbackRetryDelayMs(index);
+      if (sameCandidateRetry) {
+        const used = (sameCandidateRetries.get(index) ?? 0) + 1;
+        sameCandidateRetries.set(index, used);
+        retryDelayMs =
+          SAME_CANDIDATE_RETRY_DELAY_MS[Math.min(used - 1, SAME_CANDIDATE_RETRY_DELAY_MS.length - 1)] ??
+          2_000;
+        // Keep the loop on this candidate: the for-loop increment lands back
+        // on the same index after the backoff below.
+        index -= 1;
+      } else if (!candidateScopedRefusal) {
+        // A local refusal never touched an upstream, so there is nothing to
+        // back off from: advancing immediately is the point of reaching the
+        // sibling.
+        retryDelayMs = fallbackRetryDelayMs(index);
+      }
     } finally {
       if (!leasesRetained)
         await releaseAttemptLeases({ lease, reservation, proxySlot }, leaseSource.routingEngine);

@@ -5,6 +5,7 @@ import { registerAccountQuotaGlobalRoutes } from "./account-quota-global";
 import { registerAccountQuotaTenantRoutes } from "./account-quota-tenant";
 import { registerXingchiAccountBatchRoute } from "./xingchi-account-batch-routes";
 import { registerFreepiQuotaRoutes } from "./freepi-quota";
+import { registerZxQuotaRoutes } from "./zx-quota";
 import { createQuotaRefreshDeps, type AccountQuotaRoutesDeps } from "./account-quota-shared";
 import { resetBackgroundQuotaRefreshesForTests } from "./account-quota-view";
 import { registerProviderNotificationRoutes } from "../notifications/routes";
@@ -35,6 +36,7 @@ export function createAccountQuotaRoutes(deps: AccountQuotaRoutesDeps): Elysia {
     });
   }
   if (deps.xingchiKeyCreation !== undefined) app.use(createXingchiKeyCreationRoutes(deps.xingchiKeyCreation));
+  if (deps.zxQuota !== undefined) registerZxQuotaRoutes(app, deps.zxQuota);
   registerXingchiAccountBatchRoute(app, deps);
   return app;
 }
