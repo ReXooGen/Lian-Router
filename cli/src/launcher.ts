@@ -5,7 +5,7 @@ import { CLI_VERSION } from "./version";
 import { ensureGatewayInstalled } from "./bootstrap";
 import { createProgressReporter } from "./progress";
 import { ControlServer, type ControlHandshake, type UpdateSnapshot } from "./control-server";
-import { promptMenu, type MenuAction } from "./menu";
+import { promptMenu, promptMenuUntilAction, type MenuAction } from "./menu";
 import {
   DEFAULT_PORT,
   consoleUrl,
@@ -885,22 +885,32 @@ async function runInteractive(
     console.log(line);
   }
 
-  const action = await promptMenu({
-    version: CLI_VERSION,
-    port: supervisor.status.port,
-    // `current` is the gateway's recorded version, not `CLI_VERSION`: the row
-    // offers a gateway archive, so it must name the gateway that is installed.
-    update:
-      update !== null && update.available
-        ? { latest: update.latest, current: update.current }
-        : undefined,
-  });
-
+  const action = await promptMenuUntilAction(
+    {
+      version: CLI_VERSION,
+      port: supervisor.status.port,
+      ...(update !== null && update.available
+        ? { update: { latest: update.latest, current: update.current } }
+        : {}),
+    },
+    async () => {
+      await runUpdateWithProgress(supervisor, session, runtime);
+      const refreshed = await readUpdateInfo(runtime.installRoot);
+      if (refreshed !== null) {
+        session.control.publishUpdate(refreshed);
+        return refreshed.available
+          ? { version: CLI_VERSION, port: supervisor.status.port, update: refreshed }
+          : { version: CLI_VERSION, port: supervisor.status.port };
+      }
+      return { version: CLI_VERSION, port: supervisor.status.port };
+    },
+    (input) => promptMenu(input),
+  );
   return await dispatch(action, supervisor, session, options, runtime, embeddedDatabase);
 }
 
 async function dispatch(
-  action: MenuAction,
+  action: Exclude<MenuAction, "update">,
   supervisor: GatewaySupervisor,
   session: Session,
   options: CliOptions,
@@ -927,10 +937,6 @@ async function dispatch(
       activeEmbeddedDatabase = undefined;
       await supervisor.dispose();
       return await startBackgroundOwner(runtime, options);
-    }
-    case "update": {
-      await runUpdateWithProgress(supervisor, session, runtime);
-      return 0;
     }
     case "exit":
       return await exitSession(supervisor, session, runtime);

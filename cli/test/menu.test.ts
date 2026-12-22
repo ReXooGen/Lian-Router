@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { buildMenuItems, renderMenu } from "../src/menu";
+import { buildMenuItems, promptMenuUntilAction, renderMenu, type MenuInput } from "../src/menu";
 
 const BASE = { version: "2.0.0", port: 12_800 } as const;
 
@@ -78,5 +78,31 @@ describe("renderMenu", () => {
   test("places the update action first when one is available", () => {
     const actions = buildMenuItems({ ...BASE, update: UPDATE }).map((item) => item.action);
     expect(actions).toEqual(["update", "web", "tui", "tray", "exit"]);
+  });
+});
+
+describe("promptMenuUntilAction", () => {
+  test("returns to the menu after update and removes the completed update row", async () => {
+    const inputs: MenuInput[] = [];
+    const actions: Array<"update" | "web"> = ["update", "web"];
+    let updates = 0;
+
+    const action = await promptMenuUntilAction(
+      { version: "2.4.37", port: 12_800, update: { current: "2.4.37", latest: "2.4.38" } },
+      async () => {
+        updates += 1;
+        return undefined;
+      },
+      async (input) => {
+        inputs.push(input);
+        return actions.shift() ?? "exit";
+      },
+    );
+
+    expect(action).toBe("web");
+    expect(updates).toBe(1);
+    expect(inputs).toHaveLength(2);
+    expect(inputs[0]?.update).toEqual({ current: "2.4.37", latest: "2.4.38" });
+    expect(inputs[1]?.update).toBeUndefined();
   });
 });

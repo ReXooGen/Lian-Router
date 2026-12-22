@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.4.39
+
+- Return to the interactive menu after a successful gateway update, without
+  requiring Ctrl+C or offering the same update again.
+
 ## 2.4.38
 
 ### 12ZX bundled provider

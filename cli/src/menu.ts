@@ -74,6 +74,21 @@ export function renderMenu(input: MenuInput): string {
   return lines.join("\n");
 }
 
+export async function promptMenuUntilAction(
+  initial: MenuInput,
+  runUpdate: () => Promise<MenuInput | undefined>,
+  prompt: (input: MenuInput) => Promise<MenuAction>,
+): Promise<Exclude<MenuAction, "update">> {
+  let current = initial;
+  for (;;) {
+    const action = await prompt(current);
+    if (action !== "update") {
+      return action;
+    }
+    current = (await runUpdate()) ?? { version: current.version, port: current.port };
+  }
+}
+
 export interface PromptOptions {
   /** Streams are injectable so the non-TTY path is testable. */
   readonly stdin?: NodeJS.ReadStream;
