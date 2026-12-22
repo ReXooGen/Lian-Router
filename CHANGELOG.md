@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.4.38
+
+### 12ZX bundled provider
+
+12ZX joins the bundled providers: Responses-only wire, vendor sessions with
+browser login, balance/key renew, check-in and auto-claim, points exchange,
+batch cookie linking, and a quota card with expiry countdown. Tool payloads
+are normalized for the upstream decoder (`force_stream`, `defer_loading`
+strip, malformed tool property repair, non-object `reasoning` strip).
+
+### Xingchi queue-full and Claude identity
+
+Xingchi's shared gateway `429 gateway_queue_full` now cools for 2 seconds and
+retries on the same candidate instead of parking every account for 15 minutes.
+Claude models receive the Claude Code identity block on the Messages wire when
+the caller did not send it.
+
 ## Unreleased
 
 ### A refused image no longer disables the account
