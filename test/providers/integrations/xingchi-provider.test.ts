@@ -48,3 +48,51 @@ test("probe and runtime use the same registered adapter and selected API key", a
     {url:"https://api.xingchiapi.com/v1/messages",auth:"Bearer synthetic-selected-key",model:"gpt-6.1-sol"},
   ]);
 });
+
+test("xingchi messages wire stamps the Claude Code identity block the vendor gate requires", async () => {
+  const registry = createDefaultProviderRegistry();
+  const adapter = await registry.resolve("xingchi");
+  const providerId = parseProviderId("xingchi");
+  let sent: Record<string, unknown> | undefined;
+  const outbound = async (_input: RequestInfo | URL, init?: RequestInit) => {
+    sent = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    return Response.json({ id: "msg_test", type: "message", role: "assistant", model: "claude-opus-5-5", content: [{ type: "text", text: "ok" }], stop_reason: "end_turn", usage: { input_tokens: 1, output_tokens: 1 } });
+  };
+  const request: CanonicalRequest = {
+    model: "claude-opus-5-5",
+    system: [{ kind: "text", text: "You are a coding assistant." }],
+    messages: [{ role: "user", content: [{ kind: "text", text: "hi" }] }],
+    tools: [],
+    generation_controls: { max_tokens: 32 },
+    stream: false,
+    source_surface: "messages",
+  };
+  for await (const _event of adapter!.dispatch(request, { provider_id: providerId, model_id: "claude-opus-5-5", wire_family: "messages", endpoint_path: "/v1/messages", capabilities: {} }, { credential: { provider_id: providerId, credential_kind: "api_key", secret: new TextEncoder().encode("sk-test") }, deadline: Date.now() + 10000, abort_signal: new AbortController().signal, outbound_fetch: outbound })) { void _event; }
+  const system = sent?.["system"] as Array<Record<string, unknown>>;
+  expect(Array.isArray(system)).toBe(true);
+  expect(system[0]?.["text"]).toBe("You are Claude Code, Anthropic's official CLI for Claude.");
+  expect(system.some((b) => b["text"] === "You are a coding assistant.")).toBe(true);
+});
+
+test("xingchi messages wire does not duplicate the identity block when the caller sends it", async () => {
+  const registry = createDefaultProviderRegistry();
+  const adapter = await registry.resolve("xingchi");
+  const providerId = parseProviderId("xingchi");
+  let sent: Record<string, unknown> | undefined;
+  const outbound = async (_input: RequestInfo | URL, init?: RequestInit) => {
+    sent = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    return Response.json({ id: "msg_test", type: "message", role: "assistant", model: "claude-opus-5-5", content: [{ type: "text", text: "ok" }], stop_reason: "end_turn", usage: { input_tokens: 1, output_tokens: 1 } });
+  };
+  const request: CanonicalRequest = {
+    model: "claude-opus-5-5",
+    system: [{ kind: "text", text: "You are Claude Code, Anthropic's official CLI for Claude." }],
+    messages: [{ role: "user", content: [{ kind: "text", text: "hi" }] }],
+    tools: [],
+    generation_controls: { max_tokens: 32 },
+    stream: false,
+    source_surface: "messages",
+  };
+  for await (const _event of adapter!.dispatch(request, { provider_id: providerId, model_id: "claude-opus-5-5", wire_family: "messages", endpoint_path: "/v1/messages", capabilities: {} }, { credential: { provider_id: providerId, credential_kind: "api_key", secret: new TextEncoder().encode("sk-test") }, deadline: Date.now() + 10000, abort_signal: new AbortController().signal, outbound_fetch: outbound })) { void _event; }
+  const system = sent?.["system"] as Array<Record<string, unknown>>;
+  expect(system.filter((b) => b["text"] === "You are Claude Code, Anthropic's official CLI for Claude.")).toHaveLength(1);
+});
