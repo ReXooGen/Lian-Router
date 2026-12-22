@@ -11,6 +11,7 @@ import { fetchOpenAICompatibleModels } from "./discovery/openai-model-discovery"
 import { FREEPI_ENDPOINTS } from "./integrations/freepi/freepi-onboarding-config";
 import { XINGCHI_API_BASE_URL } from "./integrations/xingchi/xingchi-onboarding-config";
 import { ompIdentityHeaders } from "./operations/custom-cli-headers";
+import { CLAUDE_CODE_SYSTEM_INSTRUCTION } from "./integrations/claude-code/claude-cch";
 
 /**
  * Builds a lazy OAuth authentication loader from a dynamic module import and the
@@ -488,6 +489,36 @@ export const PROVIDER_CAPABILITIES = {
         // stamped here rather than depending on an operator-populated row: a
         // fresh install must not regress into the bare-SDK shape.
         buildExtraHeaders: ompIdentityHeaders(),
+        // Xingchi's Claude models answer `403 client_not_allowed` ("本站
+        // Claude 模型仅支持最新 Claude Code 客户端使用") unless the Messages
+        // body carries the Claude Code harness identity block in `system`.
+        // Live Claude Code traffic already sends it; probes and other clients
+        // do not, so stamp it ahead of the caller's system blocks when absent.
+        prePayload: (payload, _request, candidate) => {
+          if (candidate?.wire_family !== "messages") return;
+          const instruction = {
+            type: "text",
+            text: CLAUDE_CODE_SYSTEM_INSTRUCTION,
+            cache_control: { type: "ephemeral" },
+          };
+          const raw = payload["system"];
+          if (typeof raw === "string") {
+            if (raw.includes(CLAUDE_CODE_SYSTEM_INSTRUCTION)) return;
+            payload["system"] = [instruction, { type: "text", text: raw }];
+            return;
+          }
+          if (Array.isArray(raw)) {
+            const has = raw.some(
+              (block) =>
+                block !== null &&
+                typeof block === "object" &&
+                (block as Record<string, unknown>)["text"] === CLAUDE_CODE_SYSTEM_INSTRUCTION,
+            );
+            if (!has) payload["system"] = [instruction, ...raw];
+            return;
+          }
+          payload["system"] = [instruction];
+        },
       }),
     loadModelDiscovery: xingchiModelDiscovery,
     modelDiscoveryRequiresCredential: true,
