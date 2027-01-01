@@ -515,7 +515,7 @@ function ChartPanel({ period, metric }: { readonly period: Period; readonly metr
           </div>
         ) : (
           <span style={{ color: "var(--text-tertiary)" }}>
-            {metric === "cached" ? "Cached prompt tokens per bucket (jam lokal browser)" : "Completed requests per bucket (jam lokal browser)"}
+            {metric === "cached" ? "Cached prompt tokens per bucket (local time)" : "Completed requests per bucket (local time)"}
           </span>
         )}
       </div>
@@ -1505,6 +1505,7 @@ export default function Usage(): ReactNode {
           </div>
           <Select
             aria-label="Filter by provider"
+            placeholder="All providers"
             value={providerFilter}
             size="sm"
             style={{ width: "auto", minWidth: "130px", flex: "0 0 auto" }}
@@ -1513,6 +1514,7 @@ export default function Usage(): ReactNode {
           />
           <Select
             aria-label="Filter by API key"
+            placeholder="All API keys"
             value={apiKeyFilter}
             size="sm"
             style={{ width: "auto", minWidth: "120px", flex: "0 0 auto" }}
