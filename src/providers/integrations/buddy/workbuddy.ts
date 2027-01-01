@@ -163,3 +163,12 @@ export function createWorkBuddyAdapter(fetchImpl?: typeof fetch): ProviderAdapte
     }),
   );
 }
+
+/** Live model discovery from the desktop client's own `/v3/config` catalog. */
+export async function discoverWorkBuddyModels(args: {
+  readonly credential: string;
+  readonly fetcher?: typeof fetch;
+}): Promise<readonly import("../../model-definition").ModelDefinition[]> {
+  const { discoverWorkBuddyModelsFromConfig } = await import("./workbuddy-model-meta");
+  return discoverWorkBuddyModelsFromConfig(args);
+}

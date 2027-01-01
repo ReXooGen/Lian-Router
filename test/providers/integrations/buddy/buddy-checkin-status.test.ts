@@ -65,6 +65,7 @@ describe("fetchDailyCheckinStatus", () => {
       accountId: "account-1",
       state: "due",
       streakDays: 3,
+      dailyCredit: null,
       error: null,
     });
     expect(calls).toEqual([{ url: STATUS_URL, method: "POST" }]);

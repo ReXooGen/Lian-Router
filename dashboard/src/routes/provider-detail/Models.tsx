@@ -59,6 +59,12 @@ function modelSourceTitle(source: string | null): string {
   return "Added manually";
 }
 
+function modelSourceLabel(source: string | null): string | null {
+  if (source === "discovered") return "Fetched";
+  if (source === "manual") return "Manual";
+  return null;
+}
+
 export function AddModelModal({
   providerId,
   provider,
@@ -294,12 +300,16 @@ function ModelCard({
   providerId,
   model,
   promotion,
+  creditRate,
+  autoclawMeta,
   onDeleteRequest,
   deletePending,
 }: {
   readonly providerId: string;
   readonly model: ModelCatalogEntry;
   readonly promotion?: ProviderPromotion | undefined;
+  readonly creditRate?: string | undefined;
+  readonly autoclawMeta?: { readonly promoBadge: string | null; readonly usageTier: string } | undefined;
   readonly onDeleteRequest: (model: ModelCatalogEntry) => void;
   readonly deletePending: boolean;
 }): ReactNode {
@@ -478,7 +488,49 @@ function ModelCard({
                   })}
                 </span>
               ) : null}
-              {model.source !== null && model.source !== "builtin" ? (
+              {creditRate !== undefined && providerId === "workbuddy" ? (
+                <span
+                  title={`WorkBuddy credit multiplier: ${creditRate}`}
+                  style={{
+                    flexShrink: 0,
+                    fontSize: "9px",
+                    fontWeight: 700,
+                    letterSpacing: "0.04em",
+                    padding: "1px 6px",
+                    borderRadius: "999px",
+                    color: creditRate.replace(/\s/g, "") === "x0.00" ? "var(--green)" : "var(--text-secondary)",
+                    border: "1px solid var(--border-strong)",
+                  }}
+                >
+                  {creditRate}
+                </span>
+              ) : null}
+              {autoclawMeta && providerId === "autoclaw" ? (
+                <span style={{ display: "inline-flex", alignItems: "center", gap: "4px", flexShrink: 0 }}>
+                  {autoclawMeta.promoBadge ? (
+                    <span
+                      title={`Vendor pricing promotion: ${autoclawMeta.promoBadge}`}
+                      style={{ fontSize: "10px", fontWeight: 700, color: "#60a5fa" }}
+                    >
+                      {autoclawMeta.promoBadge}
+                    </span>
+                  ) : null}
+                  <span
+                    title={`Credit consumption tier: ${autoclawMeta.usageTier}`}
+                    style={{
+                      fontSize: "9px",
+                      fontWeight: 600,
+                      padding: "1px 6px",
+                      borderRadius: "999px",
+                      color: "var(--text-secondary)",
+                      border: "1px solid var(--border-strong)",
+                    }}
+                  >
+                    {autoclawMeta.usageTier}
+                  </span>
+                </span>
+              ) : null}
+              {modelSourceLabel(model.source) !== null ? (
                 <span
                   title={modelSourceTitle(model.source)}
                   style={{
@@ -492,7 +544,7 @@ function ModelCard({
                     border: "1px solid color-mix(in srgb, var(--teal) 35%, transparent)",
                   }}
                 >
-                  Fetched
+                  {modelSourceLabel(model.source)}
                 </span>
               ) : null}
               {model.enabled ? null : (
@@ -701,10 +753,14 @@ export function ModelGrid({
   providerId,
   models,
   promotions,
+  creditRates,
+  autoclawMetaMap,
 }: {
   readonly providerId: string;
   readonly models: readonly ModelCatalogEntry[];
   readonly promotions?: readonly ProviderPromotion[] | undefined;
+  readonly creditRates?: Readonly<Record<string, string>> | undefined;
+  readonly autoclawMetaMap?: Readonly<Record<string, { readonly promoBadge: string | null; readonly usageTier: string }>> | undefined;
 }): ReactNode {
   const deleteModel = useDeleteProviderModel();
   const [deleteTarget, setDeleteTarget] = useState<ModelCatalogEntry | null>(null);
@@ -724,6 +780,8 @@ export function ModelGrid({
             providerId={providerId}
             model={model}
             promotion={promotions?.find((promotion) => promotion.modelIds.includes(model.modelId))}
+            creditRate={creditRates?.[model.modelId]}
+            autoclawMeta={autoclawMetaMap?.[model.modelId]}
             deletePending={deleteModel.isPending}
             onDeleteRequest={setDeleteTarget}
           />

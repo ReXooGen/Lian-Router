@@ -58,6 +58,18 @@ import type { ProviderAccountResponse } from "../../lib/contracts";
 
 const ACCOUNTS_SEARCH_THRESHOLD = 5;
 const DEFAULT_ACCOUNTS_PAGE_SIZE = 25;
+export function toggleExternalAccountSelection(
+  accountIds: readonly string[],
+  selected: ReadonlySet<string>,
+): ReadonlySet<string> {
+  const allSelected = accountIds.length > 0 && accountIds.every((id) => selected.has(id));
+  const next = new Set(selected);
+  for (const id of accountIds) {
+    if (allSelected) next.delete(id);
+    else next.add(id);
+  }
+  return next;
+}
 const ACCOUNTS_PAGE_SIZE_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
   { value: "25", label: "25 / page" },
   { value: "50", label: "50 / page" },
@@ -716,6 +728,7 @@ export function AccountsList({
   grokProbePending = false,
   onGrokProbe,
   onRelogin,
+  externalSelection,
 }: {
   readonly providerId: string;
   readonly accounts: readonly ProviderAccountResponse[];
@@ -724,6 +737,10 @@ export function AccountsList({
   readonly grokProbePending?: boolean;
   readonly onGrokProbe?: () => void;
   readonly onRelogin?: (account: ProviderAccountResponse) => void;
+  readonly externalSelection?: {
+    readonly selected: ReadonlySet<string>;
+    readonly onToggle: (accountId: string, next: boolean) => void;
+  };
 }): ReactNode {
   const queryClient = useQueryClient();
   const update = useUpdateProviderAccount();
@@ -750,6 +767,7 @@ export function AccountsList({
   const [query, setQuery] = useState("");
   const [linkTarget, setLinkTarget] = useState<ProviderAccountResponse | null>(null);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const effectiveSelected = externalSelection?.selected ?? selected;
   const [sortKey, setSortKey] = useState<AccountSortKey>("createdAt");
   const [sortAsc, setSortAsc] = useState(true);
   const [bulkBusy, setBulkBusy] = useState(false);
@@ -781,13 +799,17 @@ export function AccountsList({
   }, [sorted, currentPage, pageSize]);
 
   const selectedAccounts = useMemo(
-    () => accounts.filter((account) => selected.has(account.id)),
-    [accounts, selected],
+    () => accounts.filter((account) => effectiveSelected.has(account.id)),
+    [accounts, effectiveSelected],
   );
   const allFilteredSelected =
-    filtered.length > 0 && filtered.every((account) => selected.has(account.id));
+    filtered.length > 0 && filtered.every((account) => effectiveSelected.has(account.id));
 
   const toggleSelect = (accountId: string, next: boolean) => {
+    if (externalSelection) {
+      externalSelection.onToggle(accountId, next);
+      return;
+    }
     setSelected((prev) => {
       const copy = new Set(prev);
       if (next) copy.add(accountId);
@@ -797,6 +819,16 @@ export function AccountsList({
   };
 
   const toggleSelectAll = () => {
+    if (externalSelection) {
+      const nextSelected = toggleExternalAccountSelection(
+        filtered.map((account) => account.id),
+        effectiveSelected,
+      );
+      for (const account of filtered) {
+        externalSelection.onToggle(account.id, nextSelected.has(account.id));
+      }
+      return;
+    }
     setSelected((prev) => {
       const copy = new Set(prev);
       if (allFilteredSelected) {
@@ -967,7 +999,10 @@ export function AccountsList({
       </div>
 
       {selectedAccounts.length > 0 ? (
-        <div className="account-bulkbar">
+        <div
+          className="account-bulkbar"
+          style={{ position: "sticky", top: "var(--topbar-height)", zIndex: 15 }}
+        >
           <span style={{ fontSize: "11.5px", fontWeight: 600 }}>
             {selectedAccounts.length} selected
           </span>
@@ -1001,7 +1036,7 @@ export function AccountsList({
             providerId={providerId}
             account={account}
             pools={poolOptions}
-            selected={selected.has(account.id)}
+            selected={effectiveSelected.has(account.id)}
             onToggleSelect={toggleSelect}
             onDelete={onDelete}
             onRelogin={onRelogin}

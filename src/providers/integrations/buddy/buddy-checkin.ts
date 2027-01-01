@@ -384,6 +384,7 @@ export interface DailyCheckinStatusResult {
   readonly accountId: string;
   readonly state: DailyCheckinStatusState;
   readonly streakDays: number | null;
+  readonly dailyCredit: number | null;
   readonly error: string | null;
 }
 
@@ -401,7 +402,7 @@ export async function fetchDailyCheckinStatus(args: {
   readonly fetcher: typeof fetch;
 }): Promise<DailyCheckinStatusResult> {
   const { providerId, accountId, credential, fetcher } = args;
-  const base = { providerId, accountId, streakDays: null, error: null };
+  const base = { providerId, accountId, streakDays: null, dailyCredit: null, error: null };
 
   if (!credential) {
     return { ...base, state: "error", error: "Account has no stored credential." };
@@ -449,12 +450,13 @@ export async function fetchDailyCheckinStatus(args: {
   }
 
   const streakDays = asNumber(data["streak_days"]);
+  const dailyCredit = asNumber(data["daily_credit"]) ?? asNumber(data["today_credit"]);
   const todayCheckedIn = data["today_checked_in"];
   if (todayCheckedIn === true) {
-    return { ...base, state: "completed", streakDays };
+    return { ...base, state: "completed", streakDays, dailyCredit };
   }
   if (todayCheckedIn === false) {
-    return { ...base, state: "due", streakDays };
+    return { ...base, state: "due", streakDays, dailyCredit };
   }
   return { ...base, state: "unavailable", error: "Check-in activity unavailable." };
 }

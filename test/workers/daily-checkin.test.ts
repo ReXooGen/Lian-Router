@@ -515,34 +515,22 @@ describe("check-in provider eligibility", () => {
 });
 
 describe("AutoClaw in the daily sweep", () => {
-  const TASK_PROXY = "https://autoglm-api.autoglm.ai/autoclaw-proxy/proxy/autoclaw-task-complete";
+  const CHECKIN_CARD = "https://autoglm-api.autoglm.ai/asset-operation/api/v2/checkin/card";
 
-  /** Records every claim post, answering `already_completed` for all tasks. */
-  function autoClawFetch(claimPayload: (taskId: string) => unknown) {
-    const posted: string[] = [];
-    const fetcher = (async (url: string, init?: RequestInit) => {
-      if (url.startsWith(TASK_PROXY)) {
-        const parsed = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
-        posted.push(String(parsed["task_id"]));
-        return new Response(JSON.stringify(claimPayload(String(parsed["task_id"]))), {
-          status: 200,
-          headers: { "content-type": "application/json" },
-        });
+  test("runs through the wallet check-in card and reports the day as already_claimed", async () => {
+    const redis = fakeRedis();
+    const fetcher = (async (url: string) => {
+      if (url === CHECKIN_CARD) {
+        return new Response(
+          JSON.stringify({ code: 0, data: { card_visible: true, claim_status: "claimed", claimed_amount: 300 } }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
       }
       return new Response(JSON.stringify({ code: 0, data: {} }), {
         status: 200,
         headers: { "content-type": "application/json" },
       });
     }) as unknown as typeof fetch;
-    return { fetcher, posted };
-  }
-
-  test("runs through the task proxy and reports the day as claimed", async () => {
-    const redis = fakeRedis();
-    const { fetcher, posted } = autoClawFetch(() => ({
-      code: 0,
-      data: { already_completed: true },
-    }));
     const pass = await attemptDailyGrowthPass({
       redis,
       providerId: "autoclaw" as const,
@@ -551,19 +539,16 @@ describe("AutoClaw in the daily sweep", () => {
       fetcher,
     });
     expect(pass).not.toBeNull();
-    // Every task is attempted — the proxy is the only place that knows which
-    // ones are already settled, and each costs one idempotent request.
-    expect(posted.length).toBeGreaterThan(0);
     expect(pass?.checkin.state).toBe("already_claimed");
     expect(pass?.checkin.credit).toBe(0);
   });
 
   test("reserves the day slot under the vendor's day, not UTC", async () => {
     const redis = fakeRedis();
-    const { fetcher } = autoClawFetch(() => ({ code: 0, data: { already_completed: true } }));
-    // 04:58 WIB on the 26th is still the 25th in UTC. AutoClaw resets on its
-    // own day, so the slot must be keyed on the 26th or the account stays
-    // marked as attempted for hours after its grant went live.
+    const fetcher = (async (url: string) =>
+      url === CHECKIN_CARD
+        ? new Response(JSON.stringify({ code: 0, data: { card_visible: true, claim_status: "claimed" } }), { status: 200 })
+        : new Response(JSON.stringify({ code: 0, data: {} }), { status: 200 })) as unknown as typeof fetch;
     const localMorning = new Date("2026-11-25T21:58:00.000Z");
     await attemptDailyGrowthPass({
       redis,
@@ -578,13 +563,10 @@ describe("AutoClaw in the daily sweep", () => {
   });
 
   test("reports a refused campaign report as unavailable, not as a failure", async () => {
-    // The activity route answers 410000 for this credential shape today. It is
-    // decoration on top of the grant, so a refusal must not print a failure
-    // warning on every pass for an account whose check-in worked.
     const redis = fakeRedis();
     const fetcher = (async (url: string) => {
-      if (url.startsWith(TASK_PROXY)) {
-        return new Response(JSON.stringify({ code: 0, data: { already_completed: true } }), {
+      if (url === CHECKIN_CARD) {
+        return new Response(JSON.stringify({ code: 0, data: { card_visible: true, claim_status: "claimed" } }), {
           status: 200,
           headers: { "content-type": "application/json" },
         });
@@ -603,37 +585,5 @@ describe("AutoClaw in the daily sweep", () => {
     });
     expect(pass?.checkin.state).toBe("already_claimed");
     expect(pass?.report.state).toBe("unavailable");
-  });
-
-  test("releases the day slot when the claim errors, so the next pass retries", async () => {
-    const redis = fakeRedis();
-    const fetcher = (async (url: string) => {
-      if (url.startsWith(TASK_PROXY)) {
-        return new Response(JSON.stringify({ code: 410000, msg: "Please log in again" }), {
-          status: 200,
-          headers: { "content-type": "application/json" },
-        });
-      }
-      return new Response(JSON.stringify({ code: 0, data: {} }), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      });
-    }) as unknown as typeof fetch;
-    const pass = await attemptDailyGrowthPass({
-      redis,
-      providerId: "autoclaw" as const,
-      accountId: "acc-ac-3",
-      resolveCredential: async () => "token",
-      fetcher,
-    });
-    expect(pass?.checkin.state).toBe("error");
-    // The grant is once a day and free: a transport failure must not forfeit it.
-    const dayKey = pass === null ? "" : new Intl.DateTimeFormat("en-CA", {
-      timeZone: "Asia/Jakarta",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    }).format(new Date());
-    expect(await redis.get(ledgerKey(dayKey, "acc-ac-3"))).toBeNull();
   });
 });

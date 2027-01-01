@@ -31,7 +31,7 @@ function plan(planId: string, startsAt: string | null = null, endsAt: string | n
 describe("provider notifications", () => {
   test("due becomes a distinct completion notification, cached reads do not repeat probes", async () => {
     let probes = 0;
-    const f = fixture("cbcn", { buddyStatus: async args => { probes++; return { ...args, state: "due", error: null, streakDays: 2 }; } });
+    const f = fixture("cbcn", { buddyStatus: async args => { probes++; return { ...args, state: "due", error: null, streakDays: 2, dailyCredit: null }; } });
     await f.service.refresh(f.account);
     const due = await f.service.snapshot([f.account]);
     expect(due.pending).toBe(false);
@@ -48,7 +48,7 @@ describe("provider notifications", () => {
   });
 
   test("an attempt marker cannot manufacture check-in completion", async () => {
-    const f = fixture("cbcn", { buddyStatus: async args => ({ ...args, state: "error", streakDays: null, error: "upstream down" }) });
+    const f = fixture("cbcn", { buddyStatus: async args => ({ ...args, state: "error", streakDays: null, dailyCredit: null, error: "upstream down" }) });
     f.data.set(ledgerKey("2026-11-27", f.account.id), "1");
     await f.service.refresh(f.account);
     const result = await f.service.snapshot([f.account]);
@@ -68,7 +68,7 @@ describe("provider notifications", () => {
     expect(first.items[0]?.kind).toBe("status_unknown");
     const pending = f.service.refresh(f.account);
     await began;
-    finish({ providerId: "cbcn", accountId: f.account.id, state: "completed", streakDays: 1, error: null });
+    finish({ providerId: "cbcn", accountId: f.account.id, state: "completed", streakDays: 1, dailyCredit: null, error: null });
     await pending;
     expect(probes).toBe(1);
     expect((await f.service.snapshot([f.account])).items[0]?.kind).toBe("checkin_completed");
@@ -124,7 +124,7 @@ describe("provider notifications", () => {
   });
 
   test("a new day invalidates cached completion instead of carrying it forward", async () => {
-    const f = fixture("cbcn", { buddyStatus: async args => ({ ...args, state: "due", streakDays: null, error: null }) });
+    const f = fixture("cbcn", { buddyStatus: async args => ({ ...args, state: "due", streakDays: null, dailyCredit: null, error: null }) });
     await recordCheckinEvidence(f.redis, "cbcn", f.account.id, { state: "completed", dayKey: "2026-11-27", observedAt: "2026-11-27T12:00:00Z", credit: null, streakDays: 1 });
     await f.service.refresh(f.account);
     f.setNow("2026-11-28T00:00:01Z");

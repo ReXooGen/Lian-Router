@@ -15,6 +15,8 @@ export interface StreamToolCall {
 export interface ChatStreamAccumulator {
   text: string;
   reasoning: string;
+  /** Internal state for splitting inline `<think>` tags across SSE chunks. */
+  tagState?: ThinkTagState;
   finishReason?: string;
   /** Tool-call deltas merged by wire index (falling back to id). */
   toolCalls: StreamToolCall[];
@@ -64,8 +66,86 @@ function readDeltaText(choice: Record<string, unknown>): string | undefined {
 function readDeltaReasoning(choice: Record<string, unknown>): string | undefined {
   const delta = choice["delta"];
   if (!isRecord(delta)) return undefined;
-  const reasoning = delta["reasoning_content"];
-  return typeof reasoning === "string" ? reasoning : undefined;
+  const rc = delta["reasoning_content"];
+  if (typeof rc === "string" && rc.length > 0) return rc;
+  const r = delta["reasoning"];
+  if (typeof r === "string" && r.length > 0) return r;
+  if (isRecord(r) && typeof r["content"] === "string") return r["content"] as string;
+  return undefined;
+}
+
+export interface ThinkTagState {
+  inside: boolean;
+  tail: string;
+}
+
+/**
+ * Strips inline `<think>...</think>` wrappers from content text and returns
+ * the split parts, buffering partial tag prefixes across SSE frames so a
+ * tag cut mid-token never leaks into visible text or reasoning.
+ */
+export function splitThinkTagChunk(
+  prev: ThinkTagState | undefined,
+  chunk: string,
+): { text: string; thought: string; state: ThinkTagState } {
+  const state: ThinkTagState = { inside: prev?.inside ?? false, tail: prev?.tail ?? "" };
+  let combined = state.tail + chunk;
+  state.tail = "";
+  let text = "";
+  let thought = "";
+
+  const OPEN = "<think>";
+  const CLOSE = "</think>";
+
+  while (combined.length > 0) {
+    if (!state.inside) {
+      const openIdx = combined.indexOf(OPEN);
+      if (openIdx >= 0) {
+        text += combined.slice(0, openIdx);
+        state.inside = true;
+        combined = combined.slice(openIdx + OPEN.length);
+        continue;
+      }
+      // Hold back a suffix that could be the start of "<think>".
+      let hold = 0;
+      const maxHold = Math.min(OPEN.length - 1, combined.length);
+      for (let len = maxHold; len >= 1; len--) {
+        if (OPEN.startsWith(combined.slice(combined.length - len))) {
+          hold = len;
+          break;
+        }
+      }
+      text += combined.slice(0, combined.length - hold);
+      state.tail = combined.slice(combined.length - hold);
+      break;
+    } else {
+      const closeIdx = combined.indexOf(CLOSE);
+      if (closeIdx >= 0) {
+        thought += combined.slice(0, closeIdx);
+        state.inside = false;
+        combined = combined.slice(closeIdx + CLOSE.length);
+        continue;
+      }
+      let hold = 0;
+      const maxHold = Math.min(CLOSE.length - 1, combined.length);
+      for (let len = maxHold; len >= 1; len--) {
+        if (CLOSE.startsWith(combined.slice(combined.length - len))) {
+          hold = len;
+          break;
+        }
+      }
+      thought += combined.slice(0, combined.length - hold);
+      state.tail = combined.slice(combined.length - hold);
+      break;
+    }
+  }
+
+  return { text, thought, state };
+}
+
+export function flushThinkTagTail(prev: ThinkTagState | undefined): { text: string; thought: string } {
+  if (!prev || prev.tail.length === 0) return { text: "", thought: "" };
+  return prev.inside ? { text: "", thought: prev.tail } : { text: prev.tail, thought: "" };
 }
 
 function readUsage(json: Record<string, unknown>): ChatStreamAccumulator["usage"] {
@@ -124,7 +204,12 @@ export function applyChatFrame(acc: ChatStreamAccumulator, frame: string): void 
     const first = choices[0];
     if (isRecord(first)) {
       const text = readDeltaText(first);
-      if (text !== undefined) acc.text += text;
+      if (text !== undefined) {
+        const split = splitThinkTagChunk(acc.tagState, text);
+        acc.tagState = split.state;
+        acc.text += split.text;
+        acc.reasoning += split.thought;
+      }
       const reasoning = readDeltaReasoning(first);
       if (reasoning !== undefined) acc.reasoning += reasoning;
       mergeDeltaToolCalls(acc, first);
@@ -155,7 +240,7 @@ function mergeDeltaToolCalls(acc: ChatStreamAccumulator, choice: Record<string, 
         : acc.toolCalls.find((call) => (call.index ?? call.id) === key);
     if (existing) {
       existing.args += args;
-      if (existing.name === undefined) existing.name = name;
+      if (existing.name === undefined && name !== undefined) existing.name = name;
     } else {
       acc.toolCalls.push({
         id: id ?? `stream-${acc.toolCalls.length}`,

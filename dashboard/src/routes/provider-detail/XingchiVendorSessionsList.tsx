@@ -1,4 +1,12 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { Download, LockOpen, PowerOff, RotateCcw, Trash2 } from "lucide-react";
+import { consoleRequest } from "../../lib/api";
+import { useExportProviderAccounts, useRecoverAccount, useUpdateProviderAccount } from "../../lib/hooks/providers";
+import { downloadTextFile } from "../../lib/download";
+import { queryKeys } from "../../lib/query-keys";
+import { toast } from "../../lib/toast";
+import { Inline } from "../../components/ui/inline";
 import type { XingchiVendorSessionResponse } from "../../lib/hooks/quota";
 import type { ApiErrorShape } from "../../lib/api";
 import type { XingchiKeyImportResponse } from "../../lib/hooks/xingchi-key-creation";
@@ -15,6 +23,61 @@ import type { ProviderAccountResponse } from "../../lib/contracts";
 import { groupXingchiVendorAccounts } from "./xingchi-vendor-accounts";
 import { XingchiImportKeysDialog } from "./XingchiImportKeysDialog";
 
+export function XingchiVendorAccountsBulkToolbar({ selectedCount, busy = false, onRecover, onEnable, onDisable, onExport, onDelete, onClear }: {
+  readonly selectedCount: number;
+  readonly busy?: boolean;
+  readonly onRecover?: () => void;
+  readonly onEnable?: () => void;
+  readonly onDisable?: () => void;
+  readonly onExport?: () => void;
+  readonly onDelete?: () => void;
+  readonly onClear: () => void;
+}): ReactNode {
+  if (selectedCount === 0) return null;
+  return (
+    <div className="account-bulkbar" style={{ position: "sticky", top: "var(--topbar-height)", zIndex: 15 }}>
+      <span style={{ fontSize: "11.5px", fontWeight: 600 }}>{selectedCount} selected</span>
+      <Inline gap="6px" style={{ flexWrap: "wrap", marginLeft: "auto" }}>
+        <Button size="sm" variant="secondary" icon={<RotateCcw size={12} />} disabled={busy} onClick={onRecover}>Recover</Button>
+        <Button size="sm" variant="secondary" icon={<LockOpen size={12} />} disabled={busy} onClick={onEnable}>Enable</Button>
+        <Button size="sm" variant="secondary" icon={<PowerOff size={12} />} disabled={busy} onClick={onDisable}>Disable</Button>
+        <Button size="sm" variant="secondary" icon={<Download size={12} />} disabled={busy} onClick={onExport}>Export JSON</Button>
+        <Button size="sm" variant="danger" icon={<Trash2 size={12} />} disabled={busy} onClick={onDelete}>Delete</Button>
+        <Button size="sm" variant="ghost" disabled={busy} onClick={onClear}>Clear</Button>
+      </Inline>
+    </div>
+  );
+}
+
+export function toggleAllXingchiProviderAccounts(
+  accountIds: readonly string[],
+  selected: ReadonlySet<string>,
+): ReadonlySet<string> {
+  const ids = [...new Set(accountIds)];
+  const allSelected = ids.length > 0 && ids.every((id) => selected.has(id));
+  const next = new Set(selected);
+  for (const id of ids) {
+    if (allSelected) next.delete(id);
+    else next.add(id);
+  }
+  return next;
+}
+
+export function XingchiProviderAccountsSelectAll({ accountIds, selected, onToggleAll }: {
+  readonly accountIds: readonly string[];
+  readonly selected: ReadonlySet<string>;
+  readonly onToggleAll: () => void;
+}): ReactNode {
+  if (accountIds.length === 0) return null;
+  const allSelected = accountIds.every((id) => selected.has(id));
+  return (
+    <label style={{ display: "inline-flex", alignItems: "center", gap: "6px", fontSize: "11.5px", color: "var(--text-secondary)", cursor: "pointer", justifySelf: "start" }}>
+      <input type="checkbox" checked={allSelected} onChange={onToggleAll} aria-label="Select all API keys" />
+      <span>{allSelected ? "Clear API key selection" : `Select all API keys (${accountIds.length})`}</span>
+    </label>
+  );
+}
+
 type Outcome = XingchiKeyImportResponse;
 type Operation = "import" | "reconnect" | "delete";
 
@@ -26,10 +89,11 @@ type Operation = "import" | "reconnect" | "delete";
  * operation at a time, so a pending operation disables every row's buttons and
  * rejects a second `run` call regardless of which row started it.
  */
-export function XingchiVendorSessionsList({ sessions, providerAccounts = [], renderAccounts, accountsLoading = false, localAllowed, browserAvailable, remoteBrowserEnabled = false, onCreateKey, onImport, onReconnectComplete, onBusyChange }: {
+export function XingchiVendorSessionsList({ providerId, sessions, providerAccounts = [], renderAccounts, accountsLoading = false, localAllowed, browserAvailable, remoteBrowserEnabled = false, onCreateKey, onImport, onReconnectComplete, onBusyChange }: {
+  readonly providerId: string;
   readonly sessions: readonly XingchiVendorSessionResponse[];
   readonly providerAccounts?: readonly ProviderAccountResponse[];
-  readonly renderAccounts?: (accounts: readonly ProviderAccountResponse[]) => ReactNode;
+  readonly renderAccounts?: (accounts: readonly ProviderAccountResponse[], selection: { selected: ReadonlySet<string>; onToggle: (accountId: string, next: boolean) => void }) => ReactNode;
   readonly accountsLoading?: boolean;
   readonly localAllowed: boolean;
   readonly browserAvailable: boolean;
@@ -40,8 +104,22 @@ export function XingchiVendorSessionsList({ sessions, providerAccounts = [], ren
   readonly onBusyChange?: (busy: boolean) => void;
 }): ReactNode {
   const regionId = useId();
+  const queryClient = useQueryClient();
+  const updateAccount = useUpdateProviderAccount();
+  const recoverAccount = useRecoverAccount();
+  const exportAccounts = useExportProviderAccounts();
   const [expanded, setExpanded] = useState<Readonly<Record<string, boolean>>>({});
   const grouped = groupXingchiVendorAccounts(sessions, providerAccounts);
+  const [selectedAccountIds, setSelectedAccountIds] = useState<ReadonlySet<string>>(new Set());
+  const xingchiAccountIds = providerAccounts.map((account) => account.id);
+  const toggleAccountSelection = (accountId: string, next: boolean) => {
+    setSelectedAccountIds((current) => {
+      const updated = new Set(current);
+      if (next) updated.add(accountId);
+      else updated.delete(accountId);
+      return updated;
+    });
+  };
   const [importingId, setImportingId] = useState<string | null>(null);
   const [operation, setOperation] = useState<Operation | null>(null);
   const [errorViews, setErrorViews] = useState<Readonly<Record<string, XingchiSessionErrorView>>>({});
@@ -49,6 +127,12 @@ export function XingchiVendorSessionsList({ sessions, providerAccounts = [], ren
   const [deleteTarget, setDeleteTarget] = useState<XingchiVendorSessionResponse | null>(null);
   const [reconnectTarget, setReconnectTarget] = useState<XingchiVendorSessionResponse | null>(null);
   const [importTarget, setImportTarget] = useState<XingchiVendorSessionResponse | null>(null);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
+  const selectedAccounts = useMemo(
+    () => providerAccounts.filter((account) => selectedAccountIds.has(account.id)),
+    [providerAccounts, selectedAccountIds],
+  );
   const importPending = useRef(false);
   const guardRef = useRef<{ acquire: () => boolean; release: () => void } | null>(null);
   if (guardRef.current === null) guardRef.current = createXingchiSessionGuard();
@@ -72,6 +156,52 @@ export function XingchiVendorSessionsList({ sessions, providerAccounts = [], ren
   const doDelete = useDeleteXingchiVendorSession();
 
   const busy = importingId !== null || operation !== null;
+  const runBulk = async (label: string, fn: (account: ProviderAccountResponse) => Promise<unknown>) => {
+    if (selectedAccounts.length === 0) return;
+    setBulkBusy(true);
+    const results = await Promise.allSettled(selectedAccounts.map(fn));
+    const failed = results.filter((result) => result.status === "rejected").length;
+    const succeeded = results.length - failed;
+    setBulkBusy(false);
+    if (failed === 0) toast.success(`${label} complete`, `${succeeded} account${succeeded === 1 ? "" : "s"}`);
+    else toast.error(`${label} partially failed`, `${succeeded} succeeded, ${failed} failed`);
+  };
+  const bulkSetActive = (active: boolean) => runBulk(active ? "Enable" : "Disable", (account) =>
+    updateAccount.mutateAsync({ providerId, accountId: account.id, request: { status: active ? "active" : "disabled" } }),
+  );
+  const bulkRecover = () => runBulk("Recover", (account) =>
+    recoverAccount.mutateAsync({ providerId, accountId: account.id }),
+  );
+  const bulkExport = async () => {
+    if (selectedAccounts.length === 0) return;
+    setBulkBusy(true);
+    try {
+      const body = await exportAccounts.mutateAsync({ providerId, accountIds: selectedAccounts.map((account) => account.id) });
+      const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+      downloadTextFile(`xingchi-accounts-${stamp}.json`, JSON.stringify(body, null, 2), "application/json");
+      toast.success("Accounts exported", `${body.accounts.length} account${body.accounts.length === 1 ? "" : "s"} — contains plaintext credentials`);
+    } catch (error) {
+      toast.error("Export failed", (error as { message?: string }).message ?? "Unable to export accounts");
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+  const bulkDelete = async () => {
+    await runBulk("Delete", async (account) => {
+      const path = account.tenantId === null
+        ? `/global/accounts/${encodeURIComponent(account.id)}`
+        : `/accounts/${encodeURIComponent(account.id)}`;
+      await consoleRequest(path, { method: "DELETE" });
+      queryClient.removeQueries({ queryKey: queryKeys.quota.account(account.id), exact: true });
+    });
+    setSelectedAccountIds(new Set());
+    setBulkDeleteOpen(false);
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: queryKeys.providers.accounts(providerId) }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.providers.all }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.quota.all }),
+    ]);
+  };
 
   const setError = (sessionId: string, view: { text: string; suggestReconnect: boolean; retryable: boolean }) => {
     setOutcomes((current) => {
@@ -142,6 +272,21 @@ export function XingchiVendorSessionsList({ sessions, providerAccounts = [], ren
   return (
     <section aria-label="Linked Xingchi vendor accounts" style={{ borderBottom: "1px solid var(--inner-border)", paddingBottom: "12px", display: "grid", gap: "8px" }}>
       <h3 style={{ margin: 0, fontSize: "12px", fontWeight: 650 }}>Vendor accounts</h3>
+      <XingchiProviderAccountsSelectAll
+        accountIds={xingchiAccountIds}
+        selected={selectedAccountIds}
+        onToggleAll={() => setSelectedAccountIds((current) => toggleAllXingchiProviderAccounts(xingchiAccountIds, current))}
+      />
+      <XingchiVendorAccountsBulkToolbar
+        selectedCount={selectedAccounts.length}
+        busy={bulkBusy}
+        onRecover={() => void bulkRecover()}
+        onEnable={() => void bulkSetActive(true)}
+        onDisable={() => void bulkSetActive(false)}
+        onExport={() => void bulkExport()}
+        onDelete={() => setBulkDeleteOpen(true)}
+        onClear={() => setSelectedAccountIds(new Set())}
+      />
       {sessions.map((session) => (
         <div key={session.id} style={{ display: "flex", flexDirection: "column", gap: "6px", fontSize: "12px" }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "8px" }}>
@@ -205,7 +350,7 @@ export function XingchiVendorSessionsList({ sessions, providerAccounts = [], ren
           <div id={`${regionId}-${session.id}`} hidden={!expanded[session.id]}>
             {expanded[session.id] ? (
               grouped.bySession.get(session.id)!.length > 0
-                ? renderAccounts?.(grouped.bySession.get(session.id)!)
+                ? renderAccounts?.(grouped.bySession.get(session.id)!, { selected: selectedAccountIds, onToggle: toggleAccountSelection })
                 : <p style={{ margin: "4px 0 8px", fontSize: "12px", color: "var(--text-secondary)" }}>{accountsLoading ? "Loading saved API keys…" : "No saved API keys for this vendor account. Import existing keys or create a new key."}</p>
             ) : null}
           </div>
@@ -214,9 +359,18 @@ export function XingchiVendorSessionsList({ sessions, providerAccounts = [], ren
       {grouped.unlinked.length > 0 ? (
         <details>
           <summary style={{ cursor: "pointer", padding: "8px 0", fontSize: "12px", fontWeight: 600 }}>Unlinked API keys ({grouped.unlinked.length})</summary>
-          {renderAccounts?.(grouped.unlinked)}
+          {renderAccounts?.(grouped.unlinked, { selected: selectedAccountIds, onToggle: toggleAccountSelection })}
         </details>
       ) : null}
+      <ConfirmDialog
+        open={bulkDeleteOpen}
+        onClose={() => { if (!bulkBusy) setBulkDeleteOpen(false); }}
+        onConfirm={bulkDelete}
+        title={`Delete ${selectedAccounts.length} account${selectedAccounts.length === 1 ? "" : "s"}?`}
+        message="This permanently removes the selected accounts and their credentials. This cannot be undone."
+        confirmLabel="Delete"
+        danger
+      />
       {importTarget ? (
         <XingchiImportKeysDialog
           key={importTarget.id}

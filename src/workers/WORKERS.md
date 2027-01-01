@@ -104,10 +104,7 @@ account after each refresh wave, bounded by `maxCheckinsPerPass` (default 10,
    AutoClaw takes a separate branch inside `attemptDailyGrowthPass`: the
    campaign activity report first (the engine reads activity, and a period whose
    reward is still unpaid settles in the same pass), then one claim POST per
-   task in `AUTOCLAW_CHECKIN_TASKS`. The proxy is the only thing that knows which
-   tasks are already settled, so every task is attempted; each answer is
-   idempotent and an `already_completed` task costs no grant. There is no
-   separate status probe on that wire, so the claim pass *is* the status read.
+   check-in via the wallet check-in card (`/asset-operation/api/v2/checkin/card` -> `/claim`), which is the official replacement after `autoclaw-task-complete` returned 404.
 
    The three buddy gateways share the billing route but not the wire shape, so
    the module adapts per provider: `workbuddy` is a bare base URL (it prepends

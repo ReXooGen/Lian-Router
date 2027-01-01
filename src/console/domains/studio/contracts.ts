@@ -29,6 +29,8 @@ export interface StudioMessage {
   readonly role: "system" | "user" | "assistant";
   readonly content: string;
   readonly reasoning?: string;
+  /** Time spent producing reasoning before the visible answer started. */
+  readonly reasoningMs?: number;
   readonly usage?: StudioMessageUsage;
   readonly ttfbMs?: number;
   /** Wall-clock time from send to turn completion. */
@@ -126,6 +128,7 @@ function normalizeMessage(value: unknown): StudioMessage | undefined {
   if (content === undefined) return undefined;
   const ts = typeof value["ts"] === "string" ? value["ts"] : new Date().toISOString();
   const reasoning = boundedString(value["reasoning"], STUDIO_LIMIT_CONTENT);
+  const reasoningMs = boundedNumber(value["reasoningMs"]);
   const usage = normalizeUsage(value["usage"]);
   const ttfbMs = boundedNumber(value["ttfbMs"]);
   const completionMs = boundedNumber(value["completionMs"]);
@@ -138,6 +141,7 @@ function normalizeMessage(value: unknown): StudioMessage | undefined {
     content,
     ts,
     ...(reasoning === undefined ? {} : { reasoning }),
+    ...(reasoningMs === undefined ? {} : { reasoningMs }),
     ...(usage === undefined ? {} : { usage }),
     ...(ttfbMs === undefined ? {} : { ttfbMs }),
     ...(completionMs === undefined ? {} : { completionMs }),

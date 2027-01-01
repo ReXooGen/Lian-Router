@@ -42,7 +42,7 @@ import {
 import { queryKeys } from "../lib/query-keys";
 import { providerDisplayName } from "../lib/provider-names";
 import { toast } from "../lib/toast";
-import type { ProviderAccountResponse } from "../lib/contracts";
+import type { ProviderAccountResponse, ProviderResponse } from "../lib/contracts";
 import { RoutingStrategyCard } from "./provider-detail/RoutingStrategyCard";
 import { AccountsList, AddAccountModal } from "./provider-detail/Accounts";
 import {
@@ -59,8 +59,10 @@ import {
   XingchiBalanceCard,
   supportsXingchiBalance,
 } from "./provider-detail/XingchiBalanceCard";
+import { BuddyBalanceCard, supportsBuddyBalance } from "./provider-detail/BuddyBalanceCard";
+import { BuddyEventsCard, useWorkBuddyEvents } from "./provider-detail/BuddyEventsCard";
+import { AutoClawEventsCard, useAutoClawEvents } from "./provider-detail/AutoClawEventsCard";
 import { FreepiCard, FreepiAccounts, FreepiSignIn, supportsFreepi } from "./provider-detail/FreepiCard";
-import { ZxBalanceCard, supportsZx } from "./provider-detail/ZxBalanceCard";
 import { AutoClawTokenDialog } from "./provider-detail/AutoClawTokenDialog";
 import { AddModelModal, ModelGrid } from "./provider-detail/Models";
 import { ModelGroupsDialog } from "./provider-detail/ModelGroupsDialog";
@@ -77,6 +79,66 @@ import { XingchiVendorSessionsList } from "./provider-detail/XingchiVendorSessio
 import { XingchiKeyCreationDialog } from "./provider-detail/XingchiKeyCreationDialog";
 import { XingchiRegistrationDialog } from "./provider-detail/XingchiRegistrationDialog";
 
+/** Built-in rows keep their bundle identity; Xingchi's is operator-editable. */
+export function canEditProvider(provider: Pick<ProviderResponse, "isBuiltIn" | "providerId">): boolean {
+  return !provider.isBuiltIn || provider.providerId.toLowerCase() === "xingchi";
+}
+
+export function ProviderDetailHeaderActions({
+  provider,
+  onTestAll,
+  onEdit,
+  onToggleEnabled,
+  updatingEnabled,
+}: {
+  provider: ProviderResponse;
+  onTestAll: () => void;
+  onEdit: () => void;
+  onToggleEnabled: () => void;
+  updatingEnabled: boolean;
+}): ReactNode {
+  return (
+    <Inline gap="8px">
+      <Button
+        variant="secondary"
+        size="sm"
+        icon={<FlaskConical size={13} />}
+        onClick={onTestAll}
+        title="Probe every account on this provider — one account at a time, with live pass/fail"
+      >
+        Test All
+      </Button>
+      {canEditProvider(provider) ? (
+        <Button
+          variant="secondary"
+          size="sm"
+          icon={<Pencil size={13} />}
+          onClick={onEdit}
+          aria-label={`Edit ${providerDisplayName(provider.providerId, provider.label)}`}
+          title={
+            provider.isBuiltIn
+              ? "Edit this provider's display name and icon"
+              : "Edit this provider's name, base URL, wire format, headers, and icon"
+          }
+        >
+          Edit
+        </Button>
+      ) : null}
+      {provider.isBuiltIn ? (
+        <Button
+          variant={provider.enabled ? "danger" : "secondary"}
+          icon={provider.enabled ? <PowerOff size={13} /> : <LockOpen size={13} />}
+          loading={updatingEnabled}
+          onClick={onToggleEnabled}
+          title={provider.enabled ? "Disable provider globally" : "Enable provider globally"}
+        >
+          {provider.enabled ? "Disable" : "Enable"}
+        </Button>
+      ) : null}
+    </Inline>
+  );
+}
+
 export default function ProviderDetail(): ReactNode {
   const { providerId } = useParams<{ providerId: string }>();
   const navigate = useNavigate();
@@ -84,6 +146,8 @@ export default function ProviderDetail(): ReactNode {
   const notificationAccountId = searchParams.get("account");
   const id = providerId ?? "";
   const providersQuery = useProviders();
+  const buddyEventsQuery = useWorkBuddyEvents(id);
+  const autoclawEventsQuery = useAutoClawEvents(id);
   const modelsQuery = useProviderModels(id);
   const accountsQuery = useProviderAccounts(id);
   const syncModels = useSyncProviderModels();
@@ -190,6 +254,7 @@ export default function ProviderDetail(): ReactNode {
     );
 
   const activeAccounts = accounts.filter((a) => a.status === "active").length;
+  const editableProvider = canEditProvider(provider);
 
   /**
    * AutoClaw signs its own OAuth `state`, so the generic browser-code route
@@ -431,58 +496,30 @@ export default function ProviderDetail(): ReactNode {
         }
         back={{ to: "/providers", label: "Back to Providers" }}
         actions={
-          <Inline gap="8px">
-            <Button
-              variant="secondary"
-              size="sm"
-              icon={<FlaskConical size={13} />}
-              onClick={() =>
-                navigate(`/providers/${encodeURIComponent(id)}/accounts/test`)
-              }
-              title="Probe every account on this provider — one account at a time, with live pass/fail"
-            >
-              Test All
-            </Button>
-            {!provider.isBuiltIn ? (
-              <Button
-                variant="secondary"
-                size="sm"
-                icon={<Pencil size={13} />}
-                onClick={() => setEditProviderOpen(true)}
-                title="Edit this provider's name, base URL, wire format, headers, and icon"
-              >
-                Edit
-              </Button>
-            ) : null}
-            {provider.isBuiltIn ? (
-              <Button
-                variant={provider.enabled ? "danger" : "secondary"}
-                icon={provider.enabled ? <PowerOff size={13} /> : <LockOpen size={13} />}
-                loading={updateGlobalProvider.isPending}
-                onClick={() =>
-                  updateGlobalProvider.mutate(
-                    { providerId: id, enabled: !provider.enabled },
-                    {
-                      onSuccess: (updated) =>
-                        toast.success(
-                          updated.enabled ? "Provider enabled" : "Provider disabled",
-                          providerDisplayName(id, provider.label),
-                        ),
-                      onError: (err) =>
-                        toast.error(
-                          "Provider update failed",
-                          (err as { message?: string }).message ??
-                            "Unable to change provider availability",
-                        ),
-                    },
-                  )
-                }
-                title={provider.enabled ? "Disable provider globally" : "Enable provider globally"}
-              >
-                {provider.enabled ? "Disable" : "Enable"}
-              </Button>
-            ) : null}
-          </Inline>
+          <ProviderDetailHeaderActions
+            provider={provider}
+            onTestAll={() => navigate(`/providers/${encodeURIComponent(id)}/accounts/test`)}
+            onEdit={() => setEditProviderOpen(true)}
+            updatingEnabled={updateGlobalProvider.isPending}
+            onToggleEnabled={() =>
+              updateGlobalProvider.mutate(
+                { providerId: id, enabled: !provider.enabled },
+                {
+                  onSuccess: (updated) =>
+                    toast.success(
+                      updated.enabled ? "Provider enabled" : "Provider disabled",
+                      providerDisplayName(id, provider.label),
+                    ),
+                  onError: (err) =>
+                    toast.error(
+                      "Provider update failed",
+                      (err as { message?: string }).message ??
+                        "Unable to change provider availability",
+                    ),
+                },
+              )
+            }
+          />
         }
 
       />
@@ -582,6 +619,7 @@ export default function ProviderDetail(): ReactNode {
           <CardBody style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
             {supportsXingchiBalance(id) && vendorSessions.length > 0 ? (
               <XingchiVendorSessionsList
+                providerId={id}
                 sessions={vendorSessions}
                 providerAccounts={accounts}
                 accountsLoading={accountsQuery.isPending}
@@ -591,10 +629,11 @@ export default function ProviderDetail(): ReactNode {
                 onCreateKey={openKeyCreation}
                 onImport={importVendorSessionKeys}
                 onReconnectComplete={() => refreshXingchiSessionCaches(queryClient)}
-                renderAccounts={(group) => (
+                renderAccounts={(group, selection) => (
                   <AccountsList
                     providerId={id}
                     accounts={group}
+                    externalSelection={selection}
                     onDelete={(acc) => setDeleteTarget(acc)}
                     showGrokProbe={id === "grok"}
                     grokProbePending={probeAllAccounts.isPending}
@@ -656,11 +695,30 @@ export default function ProviderDetail(): ReactNode {
         />
       ) : null}
 
+      {/* AutoClaw — daily check-in streak card, VIP promo and model promotions */}
+      {id.toLowerCase() === "autoclaw" ? <AutoClawEventsCard providerId={id} /> : null}
+
+      {/* WorkBuddy — live events, free model promotions and reward programs */}
+      {supportsBuddyBalance(id) && provider.requiresAccount !== false ? (
+        <BuddyEventsCard providerId={id} />
+      ) : null}
+
+      {/* WorkBuddy / CodeBuddy — credits and the live daily check-in */}
+      {supportsBuddyBalance(id) && provider.requiresAccount !== false ? (
+        <BuddyBalanceCard
+          providerId={id}
+          accounts={visibleAccounts.map((account) => ({
+            id: account.id,
+            label: account.label,
+            status: account.status,
+          }))}
+        />
+      ) : null}
+
       {/* Xingchi — account balances and the daily check-in snapshot */}
       {supportsXingchiBalance(id) ? (
         <XingchiBalanceCard providerId={id} providerAccounts={accounts} />
       ) : null}
-      {supportsZx(id) ? <ZxBalanceCard providerId={id} /> : null}
 
       {/* Freepi's advertised models are separate from the routable registry. */}
       {supportsFreepi(id) ? (
@@ -708,7 +766,15 @@ export default function ProviderDetail(): ReactNode {
                     <RefreshCw size={13} className={syncModels.isPending ? "animate-spin" : ""} />
                   }
                   disabled={syncModels.isPending}
-                  onClick={() => syncModels.mutate(id)}
+                  onClick={() =>
+                    syncModels.mutate(id, {
+                      onSuccess: () => {
+                        void queryClient.invalidateQueries({
+                          queryKey: queryKeys.providers.detail(id),
+                        });
+                      },
+                    })
+                  }
                 >
                   {syncModels.isPending ? "Fetching..." : "Fetch models"}
                 </Button>
@@ -787,7 +853,17 @@ export default function ProviderDetail(): ReactNode {
               <div style={{ fontSize: "12px", fontWeight: 700, color: "var(--text-tertiary)" }}>
                 Models ({stableModels.length}) · disabled remain in place
               </div>
-              <ModelGrid providerId={id} models={stableModels} promotions={provider?.promotions} />
+              <ModelGrid
+                providerId={id}
+                models={stableModels}
+                promotions={
+                  buddyEventsQuery.data?.modelPromotions && buddyEventsQuery.data.modelPromotions.length > 0
+                    ? buddyEventsQuery.data.modelPromotions
+                    : provider?.promotions
+                }
+                creditRates={buddyEventsQuery.data?.creditRates}
+                autoclawMetaMap={autoclawEventsQuery.data ? Object.fromEntries(autoclawEventsQuery.data.models.map((m: { id: string; promoBadge: string | null; usageTier: string }) => [m.id, { promoBadge: m.promoBadge, usageTier: m.usageTier }])) : undefined}
+              />
             </section>
           )}
         </CardBody>
@@ -879,7 +955,7 @@ export default function ProviderDetail(): ReactNode {
           }}
         />
       )}
-      {!provider.isBuiltIn ? (
+      {editableProvider ? (
         <EditProviderModal
           provider={provider}
           open={editProviderOpen}

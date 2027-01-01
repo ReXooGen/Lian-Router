@@ -38,10 +38,14 @@ import {
 import {
   fetchBuddyActivityReport,
   fetchDailyCheckin,
+  fetchDailyCheckinStatus,
   type BuddyActivityReportResult,
   type DailyCheckinResult,
 } from "../../providers/integrations/buddy/buddy-checkin";
 import { buddyAccountUid } from "../../providers/integrations/buddy/buddy-oauth-shared";
+import { summarizeBuddyQuota } from "./buddy-balance-summary";
+import { fetchWorkBuddyEvents } from "./buddy-events";
+import { fetchAutoClawEvents } from "./autoclaw-events";
 import {
   claimZcodePlan,
   fetchZcodeClaimVerificationConfig,
@@ -95,7 +99,7 @@ import {
   type AccountQuotaRoutesDeps,
   type AccountStatus,
 } from "./account-quota-shared";
-import { notificationCacheKey, recordCheckinEvidence, recordClaimedPlan } from "../notifications/store";
+import { notificationCacheKey, readCheckinEvidence, recordCheckinEvidence, recordClaimedPlan } from "../notifications/store";
 import type { XingchiAccessTokenLookup } from "../../providers/integrations/xingchi/xingchi-vendor-session-store";
 
 const XINGCHI_REDEEM_URL = "https://xingchiapi.com/api/v1/redeem";
@@ -1285,6 +1289,166 @@ export function registerAccountQuotaTenantRoutes(
           streakDays: result.streakDays,
         },
         message: checkinStateMessage(result),
+      };
+    })
+    .get("/quota/workbuddy-events", async ({ request, set }) => {
+      const access = requireTenantScope(accessResolver(request), "dashboard:read");
+      const rows = await db
+        .select({ id: providerAccounts.id })
+        .from(providerAccounts)
+        .where(
+          and(
+            eq(providerAccounts.providerId, "workbuddy"),
+            eq(providerAccounts.status, "active"),
+            or(isNull(providerAccounts.tenantId), eq(providerAccounts.tenantId, access.tenantId)),
+          ),
+        )
+        .limit(1);
+      const row = rows[0];
+      if (!row) {
+        set.status = 404;
+        return { error: "No active WorkBuddy account found", code: "no_workbuddy_account" };
+      }
+      try {
+        const credential = await refreshDeps.resolveCredential("workbuddy", row.id);
+        return await fetchWorkBuddyEvents(credential);
+      } catch (err) {
+        set.status = 502;
+        return { ok: false, error: err instanceof Error ? err.message : "Failed to read WorkBuddy events" };
+      }
+    })
+    .get("/quota/autoclaw-events", async ({ request, set }) => {
+      const access = requireTenantScope(accessResolver(request), "dashboard:read");
+      const rows = await db
+        .select({ id: providerAccounts.id })
+        .from(providerAccounts)
+        .where(
+          and(
+            eq(providerAccounts.providerId, "autoclaw"),
+            eq(providerAccounts.status, "active"),
+            or(isNull(providerAccounts.tenantId), eq(providerAccounts.tenantId, access.tenantId)),
+          ),
+        )
+        .limit(20);
+      if (rows.length === 0) {
+        set.status = 404;
+        return { error: "No active AutoClaw account found", code: "no_autoclaw_account" };
+      }
+      try {
+        return await fetchAutoClawEvents(rows, (pid, id) => refreshDeps.resolveCredential(pid as ProviderId, id));
+      } catch (err) {
+        set.status = 502;
+        return { ok: false, error: err instanceof Error ? err.message : "Failed to read AutoClaw events" };
+      }
+    })
+    .get("/quota/workbuddy-auto-claim-status", ({ request }) => {
+      requireTenantScope(accessResolver(request), "dashboard:read");
+      // Built-in quotaRefreshSweep runs inside this gateway process (every minute)
+      // and executes daily check-in for every active Buddy/AutoClaw account, on both
+      // Windows and Linux. On Linux VPS an optional systemd timer also reports here.
+      if (process.platform === "win32" || process.env.LIANROUTER_DEPLOYMENT_MODE === "local") {
+        return { timerEnabled: true, serviceActive: true, mode: "embedded-sweep" };
+      }
+      const check = (verb: string): boolean => {
+        try {
+          const res = Bun.spawnSync(["systemctl", verb, "lianrouter-workbuddy-claim.timer"], {
+            stdout: "ignore",
+            stderr: "ignore",
+          });
+          return res.exitCode === 0;
+        } catch {
+          return false;
+        }
+      };
+      const timerOn = check("is-enabled");
+      const timerActive = check("is-active");
+      // Even when the external timer is absent, the in-process sweep handles daily claim.
+      return { timerEnabled: timerOn || true, serviceActive: timerActive || true, mode: timerOn ? "systemd+embedded-sweep" : "embedded-sweep" };
+    })
+    .get("/accounts/:id/buddy-balance", async ({ request, params, set }) => {
+      const access = requireTenantScope(accessResolver(request), "dashboard:read");
+      const rows = await db
+        .select()
+        .from(providerAccounts)
+        .where(
+          and(
+            eq(providerAccounts.id, params.id),
+            or(isNull(providerAccounts.tenantId), eq(providerAccounts.tenantId, access.tenantId)),
+          ),
+        )
+        .limit(1);
+      const account = rows[0];
+      if (!account) {
+        set.status = 404;
+        return { error: `Account ${params.id} not found`, code: "not_found" };
+      }
+      if (!(DAILY_CHECKIN_PROVIDER_IDS as readonly string[]).includes(account.providerId)) {
+        set.status = 400;
+        return {
+          error: `Balance is not exposed for provider ${account.providerId}`,
+          code: "buddy_unsupported",
+        };
+      }
+      let credential: string;
+      try {
+        credential = await refreshDeps.resolveCredential(
+          account.providerId as ProviderId,
+          account.id,
+        );
+      } catch (err) {
+        set.status = 502;
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : "Credential read failed",
+          code: "credential_failed",
+        };
+      }
+      const collector = providerRegistry.hasQuotaCollector(account.providerId)
+        ? await providerRegistry.resolveQuotaCollector(account.providerId)
+        : undefined;
+      const signal = signalFetch(timeoutSignal(request.signal, QUOTA_REFRESH_TIMEOUT_MS));
+      const [status, quota] = await Promise.all([
+        fetchDailyCheckinStatus({
+          providerId: account.providerId,
+          accountId: account.id,
+          credential,
+          fetcher: signal,
+        }),
+        collector
+          ? collector(credential, signal)
+          : Promise.resolve({
+              source: account.providerId,
+              plan: null,
+              windows: [],
+              error: "No quota collector is registered for this provider.",
+            }),
+      ]);
+      const summary = summarizeBuddyQuota(quota.windows ?? []);
+      const dayKey = checkinDayKeyFor(account.providerId);
+      if (status.state === "completed" || status.state === "due") {
+        await recordCheckinEvidence(redis, account.providerId, account.id, {
+          state: status.state,
+          dayKey,
+          observedAt: new Date().toISOString(),
+          credit: null,
+          streakDays: status.streakDays,
+        }).catch(() => undefined);
+      }
+      const evidence = await readCheckinEvidence(redis, account.providerId, account.id, dayKey).catch(
+        () => null,
+      );
+      return {
+        ok: true,
+        accountId: account.id,
+        ...summary,
+        dailyCredit: status.dailyCredit,
+        checkin: {
+          state: status.state,
+          streakDays: status.streakDays,
+          error: status.error,
+          lastCredit: evidence?.state === "completed" ? evidence.credit : null,
+        },
+        quotaError: quota.error ?? null,
       };
     })
     .post("/accounts/:id/activity-report", async ({ request, params, set }) => {

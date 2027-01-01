@@ -17,69 +17,89 @@ function formatTokens(usage: StudioMessage["usage"]): string | null {
   return parts.length > 0 ? parts.join(" · ") : null;
 }
 
-export function Thinking({ reasoning, streaming }: { reasoning: string; streaming: boolean }): ReactNode {
-  const [open, setOpen] = useState(false);
-  if (streaming) {
-    if (!reasoning) return null;
-    return (
-      <div style={{ marginBottom: "8px", marginTop: "4px" }} aria-live="polite">
-        <div
-          style={{
-            fontSize: "12px",
-            color: "var(--text-secondary)",
-            whiteSpace: "pre-wrap",
-            background: "var(--surface-muted)",
-            padding: "8px 12px",
-            borderRadius: "12px",
-          }}
-        >
-          {reasoning}
-        </div>
-      </div>
-    );
-  }
-  if (!reasoning) return null;
+export function Thinking({
+  reasoning,
+  streaming,
+  reasoningMs,
+}: {
+  reasoning: string;
+  streaming: boolean;
+  reasoningMs?: number | undefined;
+}): ReactNode {
+  const [userOverride, setUserOverride] = useState<boolean | null>(null);
+  const open = userOverride ?? streaming;
+  const durationLabel = formatReasoningDuration(reasoningMs, streaming);
+
+  if (!reasoning && !streaming) return null;
+
   return (
-    <div style={{ marginBottom: "8px" }}>
+    <div style={{ marginBottom: "10px" }} aria-live={streaming ? "polite" : undefined}>
       <button
         type="button"
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => setUserOverride(!open)}
         aria-expanded={open}
+        title={open ? "Collapse model thinking" : "Expand model thinking"}
         style={{
           display: "inline-flex",
           alignItems: "center",
           gap: "6px",
-          border: "none",
+          border: open
+            ? "1px solid color-mix(in srgb, var(--accent) 35%, transparent)"
+            : "1px solid var(--inner-border)",
           borderRadius: "9999px",
-          background: "var(--surface-muted)",
-          color: "var(--text-secondary)",
-          fontSize: "10.5px",
+          background: open ? "var(--accent-soft)" : "var(--surface-muted)",
+          color: streaming ? "var(--accent)" : "var(--text-secondary)",
+          fontSize: "11px",
           fontWeight: 600,
-          padding: "4px 12px",
+          padding: "4px 11px",
           cursor: "pointer",
+          transition: "background 0.15s ease, border-color 0.15s ease",
         }}
       >
-        <Brain size={12} /> {open ? "Hide thinking" : "Show thinking"}
-        <ChevronDown size={11} style={{ transform: open ? "rotate(180deg)" : undefined }} />
+        <Brain size={12} style={streaming ? { animation: "pulse 1.6s ease-in-out infinite" } : undefined} />
+        <span>{streaming ? durationLabel ?? "Thinking…" : durationLabel ?? "Thinking"}</span>
+        <ChevronDown
+          size={11}
+          style={{
+            transform: open ? "rotate(180deg)" : "rotate(0deg)",
+            transition: "transform 0.15s ease",
+          }}
+        />
       </button>
       {open ? (
         <div
           style={{
-            marginTop: "6px",
-            padding: "8px 12px",
+            marginTop: "7px",
+            padding: "10px 14px",
             background: "var(--surface-muted)",
-            borderRadius: "12px",
+            borderLeft: "2px solid color-mix(in srgb, var(--accent) 45%, transparent)",
+            borderRadius: "4px 12px 12px 4px",
             color: "var(--text-secondary)",
             fontSize: "12px",
-            fontStyle: "italic",
+            lineHeight: 1.65,
             whiteSpace: "pre-wrap",
+            wordBreak: "break-word",
+            maxHeight: "420px",
+            overflowY: "auto",
+            fontFamily: "inherit",
           }}
         >
-          {reasoning}
+          {reasoning || (streaming ? "Waiting for reasoning tokens…" : "")}
+          {streaming ? <span className="mlab-live-dot" style={{ display: "inline-block", marginLeft: "6px" }} /> : null}
         </div>
       ) : null}
     </div>
   );
+}
+
+function formatReasoningDuration(ms: number | undefined, streaming: boolean): string | null {
+  if (streaming) return ms !== undefined && ms >= 1000 ? `Thinking (${(ms / 1000).toFixed(1)}s)` : null;
+  if (ms === undefined || !Number.isFinite(ms) || ms <= 0) return null;
+  const sec = ms / 1000;
+  if (sec < 60) return `Thought for ${sec.toFixed(1)}s`;
+  const m = Math.floor(sec / 60);
+  const s = Math.round(sec % 60);
+  return `Thought for ${m}m ${s}s`;
 }
 
 export function ToolChips({ message }: { message: StudioMessage }): ReactNode {

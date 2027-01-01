@@ -36,10 +36,15 @@ export function createModelCatalogOperations(config: ProviderCatalogConfig) {
     async listFlatModels(access: AccessDecision | undefined): Promise<readonly FlatModelCatalogEntry[]> {
       const a = requireTenantAnyScope(access, MODEL_READ_SCOPES);
       const providers = await config.store.list(a.tenantId);
-      const accountsByProvider = new Map<string, number>();
+      // Active accounts per provider, with the model ids each synced catalog
+      // answered for. An empty list means "never synced" and serves every
+      // provider model, matching the routing snapshot's per-account gate.
+      const activeCatalogsByProvider = new Map<string, (readonly string[])[]>();
       for (const account of await config.store.listAllAccounts(a.tenantId)) {
-        if (account.status === "active")
-          accountsByProvider.set(account.providerId, (accountsByProvider.get(account.providerId) ?? 0) + 1);
+        if (account.status !== "active") continue;
+        const catalogs = activeCatalogsByProvider.get(account.providerId) ?? [];
+        catalogs.push(Array.isArray(account.modelIds) ? account.modelIds : []);
+        activeCatalogsByProvider.set(account.providerId, catalogs);
       }
       /** Synthetic catalog entry for an alias/combo: they are routing targets,
        * not `models` rows, so they have no enriched capability metadata. */
@@ -69,10 +74,19 @@ export function createModelCatalogOperations(config: ProviderCatalogConfig) {
       // of queries per provider inside the loop below.
       const modelsByProvider = await config.store.listModelsForTenant(a.tenantId);
       for (const provider of providers) {
-        if (provider.requiresAccount !== false && (accountsByProvider.get(provider.providerId) ?? 0) === 0)
+        // Match the routing snapshot: disabled providers have no route candidates.
+        if ((provider as { enabled?: boolean }).enabled === false) continue;
+        const activeCatalogs = activeCatalogsByProvider.get(provider.providerId) ?? [];
+        if (provider.requiresAccount !== false && activeCatalogs.length === 0)
           continue;
         for (const entry of modelsByProvider.get(provider.providerId) ?? []) {
           if (entry.enabled === false) continue;
+          const bypassCatalogGate = entry.source === "manual" || entry.source === "builtin";
+          if (
+            provider.requiresAccount !== false &&
+            !bypassCatalogGate &&
+            !activeCatalogs.some((modelIds) => modelIds.length === 0 || modelIds.includes(entry.modelId))
+          ) continue;
           const qualified = `${provider.providerId}/${entry.modelId}`;
           const existing = entriesByQualified.get(qualified);
           if (!existing || rank(entry) > rank(existing)) entriesByQualified.set(qualified, entry);
@@ -132,6 +146,23 @@ export function createModelCatalogOperations(config: ProviderCatalogConfig) {
         requireScope(access, "platform:admin");
         const a = requireTenantAnyScope(access, MODEL_READ_SCOPES);
         const result = await config.store.syncModels(a.tenantId, providerId);
+        if (providerId.trim().toLowerCase() === "workbuddy" && config.resolveCredential !== undefined) {
+          try {
+            const accounts = await config.store.listAccounts(a.tenantId, providerId);
+            const acct = accounts.find((x) => x.status === "active") ?? accounts[0];
+            if (acct) {
+              const cred = await config.resolveCredential("workbuddy", acct.id);
+              if (cred) {
+                const { enrichWorkBuddyModelMetadata } = await import("../../../providers/integrations/buddy/workbuddy-model-meta");
+                const enriched = await enrichWorkBuddyModelMetadata(cred);
+                await config.snapshotInvalidator?.invalidate();
+                return { synced: Math.max(result.synced, enriched.synced) };
+              }
+            }
+          } catch {
+            // Keep the normal sync result when the config read fails.
+          }
+        }
         await config.snapshotInvalidator?.invalidate();
         return result;
       }

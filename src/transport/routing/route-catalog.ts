@@ -146,6 +146,7 @@ export function buildCapabilityProfile(row: {
 interface MergedModelRow {
   providerId: string;
   modelId: string;
+  source: string | null;
   wireFamily: WireFamily;
   endpointPath: string;
   modalities: unknown;
@@ -167,6 +168,7 @@ function mergeModelCatalog(
     .map((row) => ({
       providerId: row.providerId,
       modelId: row.modelId,
+      source: row.source,
       wireFamily: row.wireFamily as WireFamily,
       endpointPath: row.endpointPath,
       modalities: row.modalities,
@@ -203,6 +205,7 @@ const PROVIDER_COLUMNS = {
 const MODEL_COLUMNS = {
   providerId: models.providerId,
   modelId: models.modelId,
+  source: models.source,
   wireFamily: models.wireFamily,
   endpointPath: models.endpointPath,
   modalities: models.modalities,
@@ -599,7 +602,8 @@ class RouteCatalogRepository {
         // stays eligible, so accounts that predate per-key discovery keep the
         // provider-wide behavior.
         const knownModels = accountModelIds.get(account.id)!;
-        if (knownModels.size > 0 && !knownModels.has(model.modelId)) continue;
+        const bypassAccountCatalogGate = model.source === "manual" || model.source === "builtin";
+        if (!bypassAccountCatalogGate && knownModels.size > 0 && !knownModels.has(model.modelId)) continue;
         const rowTenantId = account.tenantId ?? providerTenantId;
         if (
           rowTenantId !== null &&

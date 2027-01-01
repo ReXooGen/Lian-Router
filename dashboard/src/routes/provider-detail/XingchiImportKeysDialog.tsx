@@ -13,12 +13,62 @@ export function selectedXingchiImportKeyIds(
   return [...new Set(keys.filter((key) => key.importable && selected.has(key.id)).map((key) => key.id))];
 }
 
+/** Importable keys in the current preview, in listing order, deduped by id. */
+export function importableXingchiKeyIds(keys: readonly XingchiVendorKeyCandidate[]): readonly string[] {
+  return [...new Set(keys.filter((key) => key.importable).map((key) => key.id))];
+}
+
+/**
+ * Toggle every importable key in the preview. When all importable ids are
+ * already selected the toggle clears them; otherwise it adds the missing ones
+ * and leaves any non-importable ids untouched (they can never be selected).
+ */
+export function toggleAllImportableXingchiKeys(
+  keys: readonly XingchiVendorKeyCandidate[],
+  selected: ReadonlySet<string>,
+): ReadonlySet<string> {
+  const ids = importableXingchiKeyIds(keys);
+  const allSelected = ids.length > 0 && ids.every((id) => selected.has(id));
+  const next = new Set<string>(selected);
+  for (const id of ids) {
+    if (allSelected) next.delete(id);
+    else next.add(id);
+  }
+  return next;
+}
+
 /** Vendor group label safe for display: trimmed, single-line, capped; display-only metadata, never an identity. */
 function vendorGroupLabel(key: XingchiVendorKeyCandidate): string | null {
   if (typeof key.groupName !== "string") return null;
   const label = key.groupName.trim();
   if (label.length === 0 || label.length > 100 || /[\x00-\x1f\x7f]/.test(label)) return null;
   return label;
+}
+
+/** Toggle-all control for the preview: only importable keys count toward the label and the toggle. */
+export function XingchiImportKeySelectAll({ keys, selected, busy, isFetching, onToggleAll }: {
+  readonly keys: readonly XingchiVendorKeyCandidate[];
+  readonly selected: ReadonlySet<string>;
+  readonly busy: boolean;
+  readonly isFetching: boolean;
+  readonly onToggleAll: () => void;
+}): ReactNode {
+  const importableIds = importableXingchiKeyIds(keys);
+  if (importableIds.length === 0) return null;
+  const allSelected = importableIds.every((id) => selected.has(id));
+  const disabled = busy || isFetching;
+  return (
+    <label style={{ display: "inline-flex", alignItems: "center", gap: "6px", fontSize: "11.5px", color: "var(--text-secondary)", cursor: disabled ? "not-allowed" : "pointer", justifySelf: "start" }}>
+      <input
+        type="checkbox"
+        checked={allSelected}
+        disabled={disabled}
+        onChange={onToggleAll}
+        aria-label="Select all importable vendor keys"
+      />
+      <span>Select all ({importableIds.length})</span>
+    </label>
+  );
 }
 
 /**
@@ -96,6 +146,11 @@ export function XingchiImportKeysDialog({ sessionId, email, onClose, onImport, b
     });
   };
 
+  const toggleAll = () => {
+    if (busy || query.isFetching) return;
+    setSelected((current) => toggleAllImportableXingchiKeys(keys, current));
+  };
+
   const submit = async () => {
     if (selectedIds.length === 0 || busy || query.isFetching || query.isError) return;
     setSubmitError(null);
@@ -118,7 +173,10 @@ export function XingchiImportKeysDialog({ sessionId, email, onClose, onImport, b
   ) : keys.length === 0 ? (
     <p role="status" style={{ margin: 0, fontSize: "12px", color: "var(--text-secondary)" }}>No vendor API keys are available to preview.</p>
   ) : (
-    <XingchiImportKeyRows keys={keys} selected={selected} busy={busy} isFetching={query.isFetching} onToggle={toggle} />
+    <div style={{ display: "grid", gap: "8px" }}>
+      <XingchiImportKeySelectAll keys={keys} selected={selected} busy={busy} isFetching={query.isFetching} onToggleAll={toggleAll} />
+      <XingchiImportKeyRows keys={keys} selected={selected} busy={busy} isFetching={query.isFetching} onToggle={toggle} />
+    </div>
   );
 
   return (

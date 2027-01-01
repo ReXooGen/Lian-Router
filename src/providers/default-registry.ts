@@ -423,6 +423,12 @@ export const PROVIDER_CAPABILITIES = {
     loadModels: async () => (await import("./integrations/buddy/workbuddy")).WORKBUDDY_MODELS,
     loadAuthentication: oauthCapability(() => import("./integrations/buddy/workbuddy-oauth"), "workBuddyOAuthClient", { withRefresher: true }),
     loadQuotaCollector: quotaCapability(() => import("./integrations/buddy/workbuddy-quota"), "fetchWorkBuddyQuota"),
+    loadModelDiscovery: async () => async ({ credential, fetcher }) =>
+      (await import("./integrations/buddy/workbuddy")).discoverWorkBuddyModels({
+        credential,
+        ...(fetcher ? { fetcher: fetcher as typeof fetch } : {}),
+      }),
+    modelDiscoveryRequiresCredential: true,
   },
   commandcode: {
     loadAdapter: async () => (await import("./integrations/commandcode")).createCommandCodeAdapter(),

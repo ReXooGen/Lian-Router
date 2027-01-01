@@ -5,9 +5,23 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { createXingchiSessionGuard } from "./xingchi-reconnect";
 import { xingchiSessionError } from "./xingchi-session-errors";
 import { jsonResponse } from "../../lib/test-helpers";
+import type { ProviderAccountResponse } from "../../lib/contracts";
 import type { XingchiVendorKeyCandidate } from "../../lib/hooks/xingchi-key-creation";
 import { useImportXingchiVendorKeys, useXingchiVendorKeys } from "../../lib/hooks/xingchi-key-creation";
-import { selectedXingchiImportKeyIds, XingchiImportKeyRows } from "./XingchiImportKeysDialog";
+import {
+  importableXingchiKeyIds,
+  selectedXingchiImportKeyIds,
+  toggleAllImportableXingchiKeys,
+  XingchiImportKeyRows,
+  XingchiImportKeySelectAll,
+} from "./XingchiImportKeysDialog";
+import {
+  toggleAllXingchiProviderAccounts,
+  XingchiProviderAccountsSelectAll,
+  XingchiVendorAccountsBulkToolbar,
+} from "./XingchiVendorSessionsList";
+import { toggleExternalAccountSelection } from "./Accounts";
+import { XingchiVendorSessionsList } from "./XingchiVendorSessionsList";
 
 function renderWithClient(element: ReactElement): string {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -164,5 +178,168 @@ describe("vendor group display in the import dialog", () => {
     expect(html).toContain('aria-label="Select Alpha (group openAI)"');
     expect(html).toContain('aria-label="Gamma unavailable"');
     expect(selectedXingchiImportKeyIds(grouped, new Set(["a", "b", "c"]))).toEqual(["a", "b"]);
+  });
+});
+
+describe("select all persisted Xingchi API keys", () => {
+  const ids = ["session-a-key-1", "session-a-key-2", "session-b-key-1"];
+
+  test("select-all is rendered above persisted keys inside multiple vendor sessions", () => {
+    const sessions = [
+      { id: "session-a", email: "a@example.test", status: "connected" as const, connectedAt: "2026-01-01T00:00:00Z" },
+      { id: "session-b", email: "b@example.test", status: "connected" as const, connectedAt: "2026-01-02T00:00:00Z" },
+    ];
+    const accounts: ProviderAccountResponse[] = ids.map((id, index) => ({
+      id,
+      vendorSessionId: index < 2 ? "session-a" : "session-b",
+    } as ProviderAccountResponse));
+    const html = renderWithClient(createElement(XingchiVendorSessionsList, {
+      providerId: "xingchi",
+      sessions,
+      providerAccounts: accounts,
+      localAllowed: false,
+      browserAvailable: false,
+      onCreateKey: () => {},
+      onImport: async () => ({ imported: 0, duplicates: 0, unavailable: 0, failed: 0, results: [] }),
+      onReconnectComplete: async () => {},
+      renderAccounts: (group) => createElement("div", null, ...group.map((account) => createElement("input", {
+        key: account.id,
+        type: "checkbox",
+        "aria-label": `Select account ${account.id}`,
+      }))),
+    }));
+    const control = html.indexOf('aria-label="Select all API keys"');
+    expect(control).toBeGreaterThan(html.indexOf("Vendor accounts"));
+    expect(control).toBeLessThan(html.indexOf("a@example.test"));
+    expect(html).toContain("a@example.test");
+    expect(html).toContain("b@example.test");
+    expect(html.match(/aria-label="Select all API keys"/g)).toHaveLength(1);
+  });
+
+  test("shows bulk actions above sessions whenever any persisted API key is selected", () => {
+    const selected = new Set(["session-b-key-1"]);
+    const html = renderToStaticMarkup(createElement(XingchiVendorAccountsBulkToolbar, {
+      selectedCount: selected.size,
+      onClear: () => {},
+    }));
+    expect(html).toContain("Recover");
+    expect(html).toContain("Enable");
+    expect(html).toContain("Disable");
+    expect(html).toContain("Export JSON");
+    expect(html).toContain("Delete");
+    expect(html).toContain("Clear");
+  });
+
+  test("selection stays synchronized across two sessions, row toggles, partial selection, and clear", () => {
+    let selected = new Set<string>();
+    const selectAll = () => { selected = new Set(toggleAllXingchiProviderAccounts(ids, selected)); };
+    const toggleRow = (id: string, checked: boolean) => {
+      const next = new Set(selected);
+      if (checked) next.add(id);
+      else next.delete(id);
+      selected = next;
+    };
+    const allControl = () => renderToStaticMarkup(createElement(XingchiProviderAccountsSelectAll, {
+      accountIds: ids,
+      selected,
+      onToggleAll: selectAll,
+    }));
+
+    selectAll();
+    expect(selected.size).toBe(3);
+    // Session A's header can uncheck a row without changing the other session.
+    selected = new Set(toggleExternalAccountSelection(["session-a-key-1", "session-a-key-2"], selected));
+    expect(selected.has("session-a-key-1")).toBe(false);
+    expect(selected.has("session-b-key-1")).toBe(true);
+    expect(allControl()).not.toContain('checked=""');
+    // Session A's header then completes its partial selection through shared state.
+    selected = new Set(toggleExternalAccountSelection(["session-a-key-1", "session-a-key-2"], selected));
+    expect(selected.size).toBe(3);
+    expect(allControl()).toContain('checked=""');
+    expect(selected.has("session-a-key-1")).toBe(true);
+    expect(selected.has("session-b-key-1")).toBe(true);
+
+    toggleRow("session-b-key-1", false);
+    expect(allControl()).not.toContain('checked=""');
+    selectAll();
+    expect([...selected].sort()).toEqual([...ids].sort());
+
+    selectAll();
+    expect(selected.size).toBe(0);
+    expect(allControl()).not.toContain('checked=""');
+  });
+});
+
+describe("select all importable vendor keys", () => {
+  const keys: readonly XingchiVendorKeyCandidate[] = [
+    { id: "k1", name: "Alpha", importable: true },
+    { id: "k2", name: "Blocked", importable: false },
+    { id: "k3", name: "Gamma", importable: true },
+    { id: "k4", name: "Delta", importable: true },
+  ];
+
+  test("importable ids exclude non-importable entries and dedupe by id", () => {
+    expect(importableXingchiKeyIds(keys)).toEqual(["k1", "k3", "k4"]);
+    expect(importableXingchiKeyIds([...keys, keys[0]!])).toEqual(["k1", "k3", "k4"]);
+    expect(importableXingchiKeyIds(keys.filter((key) => !key.importable))).toEqual([]);
+  });
+
+  test("toggle all selects every importable key and then clears them", () => {
+    const all = toggleAllImportableXingchiKeys(keys, new Set());
+    expect([...all].sort()).toEqual(["k1", "k3", "k4"]);
+    expect(selectedXingchiImportKeyIds(keys, all)).toEqual(["k1", "k3", "k4"]);
+
+    const cleared = toggleAllImportableXingchiKeys(keys, all);
+    expect([...cleared]).toEqual([]);
+    expect(selectedXingchiImportKeyIds(keys, cleared)).toEqual([]);
+  });
+
+  test("toggle all never selects a non-importable id and completes a partial selection", () => {
+    const partial = toggleAllImportableXingchiKeys(keys, new Set(["k1", "k2"]));
+    expect(partial.has("k1")).toBe(true);
+    expect(partial.has("k2")).toBe(true);
+    expect(partial.has("k3")).toBe(true);
+    expect(partial.has("k4")).toBe(true);
+    expect(selectedXingchiImportKeyIds(keys, partial)).toEqual(["k1", "k3", "k4"]);
+  });
+
+  test("select-all control shows the importable count and is checked only when all are selected", () => {
+    const partial = renderToStaticMarkup(createElement(XingchiImportKeySelectAll, {
+      keys,
+      selected: new Set(["k1"]),
+      busy: false,
+      isFetching: false,
+      onToggleAll: () => {},
+    }));
+    expect(partial).toContain("Select all (3)");
+    expect(partial).toContain('aria-label="Select all importable vendor keys"');
+    expect(partial).not.toContain("checked");
+
+    const full = renderToStaticMarkup(createElement(XingchiImportKeySelectAll, {
+      keys,
+      selected: new Set(["k1", "k3", "k4"]),
+      busy: false,
+      isFetching: false,
+      onToggleAll: () => {},
+    }));
+    expect(full).toContain("checked");
+
+    const disabled = renderToStaticMarkup(createElement(XingchiImportKeySelectAll, {
+      keys,
+      selected: new Set<string>(),
+      busy: false,
+      isFetching: true,
+      onToggleAll: () => {},
+    }));
+    expect(disabled).toContain("disabled");
+
+    const none = renderToStaticMarkup(createElement(XingchiImportKeySelectAll, {
+      keys: [{ id: "k2", name: "Blocked", importable: false }],
+      selected: new Set<string>(),
+      busy: false,
+      isFetching: false,
+      onToggleAll: () => {},
+    }));
+    expect(none).toBe("");
   });
 });

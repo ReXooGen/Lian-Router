@@ -25,7 +25,8 @@
  * has never opened the desktop app would otherwise leave them on the table.
  */
 
-import { autoClawAppHeaders } from "./spec";
+import { randomUUID } from "node:crypto";
+import { autoClawAppHeaders, AUTOCLAW_APP_ID, autoClawAppSignature } from "./spec";
 
 /** The billing facade that holds the points. */
 const ASSET_ORIGIN = "https://autoglm-api.autoglm.ai";
@@ -46,8 +47,11 @@ const WALLETS_PATH = "/agent-assetmgr/api/v2/wallets?biz_app_id=autoclaw";
  */
 const WEB_EVENT_PATH = "/userapi/v1/user/web-event/report";
 
-/** The task proxy that fronts the claim. */
-const TASK_PATH = "/autoclaw-proxy/proxy/autoclaw-task-complete";
+/** Wallet check-in card (official 2.8.3+ replacement for retired task-complete). */
+const CHECKIN_CARD_PATH = "/asset-operation/api/v2/checkin/card";
+const CHECKIN_CLAIM_PATH = "/asset-operation/api/v2/checkin/claim";
+/** Client build identity for the wallet check-in card. */
+const CHECKIN_CLIENT_VERSION = "2.8.3";
 /** The points ledger: grants and model charges, newest first. */
 const LEDGER_PATH = "/agent-assetmgr/api/v1/ledgers_std";
 /** Account profile: the only route that returns the login email for a token. */
@@ -157,6 +161,68 @@ export async function fetchAutoClawWallet(
  * A credential failure short-circuits, because every remaining task would fail
  * the same way and the operator needs one clear reason rather than four.
  */
+function checkinV2Headers(token: string, requestId: string): Record<string, string> {
+  const ts = String(Math.floor(Date.now() / 1000));
+  const bare = normalizeToken(token);
+  return {
+    ...autoClawAppHeaders(),
+    "user-agent": `AutoClaw/${CHECKIN_CLIENT_VERSION}`,
+    "x-version": CHECKIN_CLIENT_VERSION,
+    "x-tm": process.platform === "win32" ? "win" : process.platform === "darwin" ? "mac" : "linux-x64",
+    "x-lang": "zh-CN",
+    "x-auth-appid": AUTOCLAW_APP_ID,
+    "x-auth-timestamp": ts,
+    "x-auth-sign": autoClawAppSignature(AUTOCLAW_APP_ID, ts, "38d2391985e2369a5fb8227d8e6cd5e5"),
+    "x-request-id": requestId,
+    accept: "application/json, text/plain, */*",
+    "content-type": "application/json",
+    authorization: `Bearer ${bare}`,
+  };
+}
+
+/** Reads the live wallet check-in card (v2) with the official signed headers. */
+export async function fetchAutoClawCheckinCard(
+  credential: string,
+  fetcher: typeof fetch = fetch,
+): Promise<{ ok: true; data: Record<string, unknown> } | { ok: false; error: string }> {
+  const token = normalizeToken(credential);
+  if (!token) return { ok: false, error: "Account has no stored credential." };
+  try {
+    const res = await fetcher(`${ASSET_ORIGIN}${CHECKIN_CARD_PATH}`, {
+      method: "GET",
+      headers: checkinV2Headers(token, randomUUID()),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+    const code = asNumber(body?.["code"]);
+    const msg = asText(body?.["msg"]);
+    if (isAuthFailure(code, res.status, msg)) {
+      return { ok: false, error: msg ?? "Credential invalid or expired." };
+    }
+    if (code !== 0 || !res.ok) {
+      return { ok: false, error: `Check-in card read failed (HTTP ${res.status}, code ${code ?? "?"})` };
+    }
+    return { ok: true, data: (asRecord(body?.["data"]) ?? {}) as Record<string, unknown> };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "network error" };
+  }
+}
+
+function isAuthFailure(code: number | null, status: number, msg: string | null): boolean {
+  if (status === 401 || status === 403) return true;
+  if (code === 410000 || code === 400000 || code === 401001) return true;
+  return /invalid access token|please log in|not logged in/i.test(msg ?? "");
+}
+
+/**
+ * Claims today's check-in through the vendor's wallet check-in card.
+ *
+ * The old `/autoclaw-proxy/proxy/autoclaw-task-complete` route was retired by
+ * the vendor (answers HTTP 404 on every host). The official client now reads
+ * `GET /asset-operation/api/v2/checkin/card` and only posts to
+ * `POST .../checkin/claim` (with a unique `client_request_id`) when the card is
+ * visible and `claim_status` is not already `claimed`.
+ */
 export async function claimAutoClawCheckin(
   credential: string,
   fetcher: typeof fetch = fetch,
@@ -164,85 +230,125 @@ export async function claimAutoClawCheckin(
   const token = normalizeToken(credential);
   const claims: { task: string; points: number }[] = [];
   const already: string[] = [];
-  const errors: string[] = [];
   if (token.length === 0) {
     return { credit: 0, claims, already, state: "error", error: "Account has no stored credential." };
   }
 
-  for (const task of AUTOCLAW_CHECKIN_TASKS) {
-    let body: Record<string, unknown> | null;
-    try {
-      const response = await fetcher(`${ASSET_ORIGIN}${TASK_PATH}`, {
-        method: "POST",
-        headers: {
-          // `authorization`, not `x-authorization`. The task proxy reads the
-          // standard header here even though the completion gateway reads the
-          // x- variant; sending the wrong one answers 401 for a live token.
-          ...autoClawAppHeaders(),
-          "content-type": "application/json",
-          authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ task_id: task.id }),
-        signal: AbortSignal.timeout(TIMEOUT_MS),
-      });
-      if (response.status === 401 || response.status === 403) {
-        return {
-          credit: 0,
-          claims,
-          already,
-          state: "error",
-          error: "Credential invalid or expired.",
-        };
-      }
-      body = (await response.json().catch(() => null)) as Record<string, unknown> | null;
-    } catch (error) {
-      errors.push(`${task.label}: ${error instanceof Error ? error.message : "request failed"}`);
-      continue;
-    }
-    const code = asNumber(body?.["code"]);
-    if (code !== null && code !== 0) {
-      errors.push(`${task.label}: ${asText(body?.["msg"]) ?? `code ${code}`}`);
-      continue;
-    }
-    const data = asRecord(body?.["data"]);
-    if (data === null) {
-      errors.push(`${task.label}: no task result`);
-      continue;
-    }
-    if (data["already_completed"] === true) {
-      already.push(task.label);
-      continue;
-    }
-    if (data["success"] !== true) {
-      errors.push(`${task.label}: ${asText(body?.["msg"]) ?? "claim refused"}`);
-      continue;
-    }
-    claims.push({ task: task.label, points: asNumber(data["reward_points"]) ?? 0 });
-  }
-
-  const credit = claims.reduce((sum, entry) => sum + entry.points, 0);
-  if (errors.length > 0 && claims.length === 0 && already.length === 0) {
-    return { credit: 0, claims, already, state: "error", error: errors.join("; ") };
-  }
-  if (claims.length > 0) {
-    return {
-      credit,
-      claims,
-      already,
-      state: "claimed",
-      error: errors.length > 0 ? errors.join("; ") : null,
-    };
-  }
-  if (already.length > 0) {
+  const cardReqId = randomUUID();
+  let cardStatus = 0;
+  let cardBody: Record<string, unknown> | null = null;
+  try {
+    const cardRes = await fetcher(`${ASSET_ORIGIN}${CHECKIN_CARD_PATH}`, {
+      method: "GET",
+      headers: checkinV2Headers(token, cardReqId),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    cardStatus = cardRes.status;
+    cardBody = (await cardRes.json().catch(() => null)) as Record<string, unknown> | null;
+  } catch (error) {
     return {
       credit: 0,
       claims,
       already,
-      state: "already_claimed",
-      error: errors.length > 0 ? errors.join("; ") : null,
+      state: "error",
+      error: `Check-in card request failed: ${error instanceof Error ? error.message : "network error"}`,
     };
   }
-  return { credit: 0, claims, already, state: "unavailable", error: errors.join("; ") || null };
+
+  const cardCode = asNumber(cardBody?.["code"]);
+  const cardMsg = asText(cardBody?.["msg"]);
+  if (isAuthFailure(cardCode, cardStatus, cardMsg)) {
+    return { credit: 0, claims, already, state: "error", error: cardMsg ?? "Credential invalid or expired." };
+  }
+  if (cardCode !== 0 || cardStatus >= 300) {
+    return {
+      credit: 0,
+      claims,
+      already,
+      state: "error",
+      error: `Check-in card read failed (HTTP ${cardStatus}, code ${cardCode ?? "?"}${cardMsg ? `: ${cardMsg}` : ""})`,
+    };
+  }
+
+  const cardData = asRecord(cardBody?.["data"]);
+  if (cardData === null || cardData["card_visible"] !== true) {
+    // Card not offered to this account: treat as settled rather than failing.
+    return { credit: 0, claims, already: ["Daily sign-in"], state: "already_claimed", error: null };
+  }
+
+  const claimStatus = (asText(cardData["claim_status"]) ?? "").toLowerCase();
+  const claimedAmount = asNumber(cardData["claimed_amount"]) ?? 0;
+  if (claimStatus === "claimed") {
+    return {
+      credit: 0,
+      claims: [],
+      already: [`Daily sign-in${claimedAmount > 0 ? ` (+${claimedAmount} pts)` : ""}`],
+      state: "already_claimed",
+      error: null,
+    };
+  }
+  if (claimStatus === "processing") {
+    // Still processing: do not release into an error retry storm; report already-in-progress.
+    return { credit: 0, claims, already: ["Daily sign-in (processing)"], state: "already_claimed", error: null };
+  }
+
+  const clientRequestId = randomUUID();
+  let claimStatusCode = 0;
+  let claimBody: Record<string, unknown> | null = null;
+  try {
+    const claimRes = await fetcher(`${ASSET_ORIGIN}${CHECKIN_CLAIM_PATH}`, {
+      method: "POST",
+      headers: checkinV2Headers(token, clientRequestId),
+      body: JSON.stringify({ client_request_id: clientRequestId }),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    claimStatusCode = claimRes.status;
+    claimBody = (await claimRes.json().catch(() => null)) as Record<string, unknown> | null;
+  } catch (error) {
+    return {
+      credit: 0,
+      claims,
+      already,
+      state: "error",
+      error: `Check-in claim request failed: ${error instanceof Error ? error.message : "network error"}`,
+    };
+  }
+
+  const claimCode = asNumber(claimBody?.["code"]);
+  const claimMsg = asText(claimBody?.["msg"]);
+  if (isAuthFailure(claimCode, claimStatusCode, claimMsg)) {
+    return { credit: 0, claims, already, state: "error", error: claimMsg ?? "Credential invalid or expired." };
+  }
+  if (claimCode === 650304) {
+    return { credit: 0, claims, already: ["Daily sign-in"], state: "already_claimed", error: null };
+  }
+  if (claimCode === 650301) {
+    return { credit: 0, claims, already: ["Daily sign-in (not eligible today)"], state: "already_claimed", error: null };
+  }
+
+  const claimData = asRecord(claimBody?.["data"]);
+  const result = (claimData ? asText(claimData["result"]) : null) ?? "";
+  const finalState = (claimData ? asText(claimData["claim_status"]) : null) ?? "";
+  const points = (claimData ? asNumber(claimData["claimed_amount"]) : null) ?? 0;
+
+  if ((claimCode === 0 && (result === "success" || finalState === "claimed")) || claimStatusCode === 200 && finalState === "claimed" && claimCode === 0) {
+    claims.push({ task: "Daily sign-in", points });
+    return {
+      credit: points,
+      claims,
+      already,
+      state: "claimed",
+      error: null,
+    };
+  }
+
+  return {
+    credit: 0,
+    claims,
+    already,
+    state: "error",
+    error: claimMsg ?? `Claim not completed (HTTP ${claimStatusCode}, code ${claimCode ?? "?"}, result ${result || "?"})`,
+  };
 }
 
 /**
@@ -372,7 +478,9 @@ function normalizeToken(credential: string): string {
       // Malformed envelopes fall through to the raw string.
     }
   }
-  return token.replace(/^Bearer\s+/i, "");
+  let stripped = token.trim();
+  while (/^bearer\s+/i.test(stripped)) stripped = stripped.replace(/^bearer\s+/i, "").trim();
+  return stripped;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {

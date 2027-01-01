@@ -162,6 +162,7 @@ export const queryKeys = {
     account: (accountId: string) => ["console", "quota", "account", accountId] as const,
     resets: (accountId: string) => ["console", "quota", "account", accountId, "resets"] as const,
     credits: (accountId: string) => ["console", "quota", "account", accountId, "credits"] as const,
+    buddyBalance: (accountId: string) => ["console", "quota", "account", accountId, "buddy-balance"] as const,
     creditsHistory: (accountId: string, direction: string) =>
       ["console", "quota", "account", accountId, "credits", direction] as const,
     creditsExpiring: (accountId: string) =>

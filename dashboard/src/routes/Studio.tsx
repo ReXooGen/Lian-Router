@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import type { ReactNode } from "react";
 import {
   Brain,
+  Check,
   ChevronDown,
   ChevronUp,
   Feather,
@@ -25,7 +26,6 @@ import {
 import { Card, CardBody } from "../components/ui/card";
 import { Button } from "../components/ui/button";
 import { Input, Textarea } from "../components/ui/input";
-import { Select } from "../components/ui/select";
 import { ModelPickerModal, useAllModelsCatalog } from "../components/ModelPicker";
 import { Dialog } from "../components/ui/dialog";
 import { GenerationPanel } from "../components/generation/GenerationPanel";
@@ -43,7 +43,7 @@ import {
   useStudioSessions,
 } from "../lib/hooks/studio";
 import { useApiKeys, useRevealApiKey } from "../lib/hooks/api-keys";
-import { createChatStreamAccumulator, pumpChatStream, ChatStreamHttpError } from "../lib/studio-stream";
+import { createChatStreamAccumulator, pumpChatStream, ChatStreamHttpError, flushThinkTagTail } from "../lib/studio-stream";
 import type { ChatStreamAccumulator } from "../lib/studio-stream";
 import { toast } from "../lib/toast";
 import { getErrorMessage } from "../lib/helpers";
@@ -79,6 +79,7 @@ import { Markdown } from "../components/studio/markdown";
 import { Avatar, CopyButton, MessageMeta, Thinking, ToolChips } from "../components/studio/message-parts";
 
 const THINK_LEVELS = [
+  { value: "off", label: "Off" },
   { value: "auto", label: "Auto" },
   { value: "low", label: "Low" },
   { value: "medium", label: "Medium" },
@@ -394,7 +395,15 @@ export default function ModelLab(): ReactNode {
   // without this the only way out was editing browser storage by hand.
   const [keyPanelOpen, setKeyPanelOpen] = useState(false);
   const [manualKeyDraft, setManualKeyDraft] = useState("");
-  const [activeKeyId, setActiveKeyId] = useState<string | null>(null);
+  const [activeKeyId, setActiveKeyId] = useState<string | null>(() => {
+    const savedId = typeof window !== "undefined" ? window.sessionStorage.getItem("lianrouter:studio:active-key-id") : null;
+    return savedId ?? null;
+  });
+  const [keyDropdownOpen, setKeyDropdownOpen] = useState(false);
+  const [thinkDropdownOpen, setThinkDropdownOpen] = useState(false);
+  const [liveReasoningMs, setLiveReasoningMs] = useState<number | undefined>(undefined);
+  const keyDropdownRef = useRef<HTMLDivElement | null>(null);
+  const thinkDropdownRef = useRef<HTMLDivElement | null>(null);
   const apiKeys = useApiKeys();
   const revealKey = useRevealApiKey();
   /**
@@ -580,12 +589,18 @@ export default function ModelLab(): ReactNode {
       if (tuneOpen && tuneRef.current && !tuneRef.current.contains(e.target as Node)) {
         setTuneOpen(false);
       }
+      if (keyDropdownOpen && keyDropdownRef.current && !keyDropdownRef.current.contains(e.target as Node)) {
+        setKeyDropdownOpen(false);
+      }
+      if (thinkDropdownOpen && thinkDropdownRef.current && !thinkDropdownRef.current.contains(e.target as Node)) {
+        setThinkDropdownOpen(false);
+      }
     }
-    if (sessionOpen || tuneOpen) {
+    if (sessionOpen || tuneOpen || keyDropdownOpen || thinkDropdownOpen) {
       document.addEventListener("mousedown", handlePointerDown);
       return () => document.removeEventListener("mousedown", handlePointerDown);
     }
-  }, [sessionOpen, tuneOpen]);
+  }, [sessionOpen, tuneOpen, keyDropdownOpen, thinkDropdownOpen]);
 
   useEffect(() => {
     const el = studioScroller();
@@ -714,13 +729,40 @@ export default function ModelLab(): ReactNode {
   function adoptKey(secret: string, keyId: string | null): void {
     writeSession(STUDIO_KEY_STORAGE, secret);
     writeSession(STUDIO_MANUAL_KEY_FLAG, "1");
+    writeSession("lianrouter:studio:active-key-id", keyId ?? "");
+    writeSession(STUDIO_PREFIX_STORAGE, secret.slice(0, 10));
     setActiveKeyId(keyId);
     setKeyPanelOpen(false);
+    setKeyDropdownOpen(false);
     setManualKeyDraft("");
     setChatError(null);
-    const lastUser = [...displayed].reverse().find((message) => message.role === "user");
-    if (lastUser) void send(lastUser.content);
   }
+
+  function useAutoKey(): void {
+    invalidateStorage(STUDIO_KEY_STORAGE);
+    invalidateStorage(STUDIO_PREFIX_STORAGE);
+    try {
+      window.sessionStorage.removeItem(STUDIO_MANUAL_KEY_FLAG);
+      window.sessionStorage.removeItem("lianrouter:studio:active-key-id");
+    } catch {
+      // ignore storage errors
+    }
+    setActiveKeyId(null);
+    setKeyPanelOpen(false);
+    setKeyDropdownOpen(false);
+    setChatError(null);
+  }
+
+  const activeKeyLabel = useMemo(() => {
+    if (readStorage(STUDIO_MANUAL_KEY_FLAG) === "1") {
+      const found = selectableKeys.find((k) => k.id === activeKeyId);
+      if (found) return found.label || `${found.keyPrefix || found.id.slice(0, 8)}`;
+      const saved = typeof window !== "undefined" ? window.sessionStorage.getItem("lianrouter:studio:key-prefix") : null;
+      return saved ? `Key ${saved}` : activeKeyId ? "Selected key" : "Custom key";
+    }
+    const prefix = readStorage(STUDIO_PREFIX_STORAGE);
+    return prefix ? `Auto key (${prefix})` : "Auto playground key";
+  }, [activeKeyId, selectableKeys, keyDropdownOpen]);
 
   /** Reveals the chosen key's secret, then adopts it. */
   async function useExistingKey(keyId: string): Promise<void> {
@@ -838,7 +880,26 @@ export default function ModelLab(): ReactNode {
               : {}),
           }
         : {}),
-      ...(think === "auto" ? {} : { reasoning_effort: think }),
+      ...(think === "auto"
+        ? {}
+        : think === "off"
+          ? { reasoning: { thinking_type: "disabled", effort: "none" } }
+          : {
+              reasoning_effort: think,
+              reasoning: {
+                thinking_type: "adaptive",
+                effort: think,
+                ...(think === "low"
+                  ? { budget_tokens: 2048 }
+                  : think === "medium"
+                    ? { budget_tokens: 8192 }
+                    : think === "high"
+                      ? { budget_tokens: 16384 }
+                      : think === "xhigh"
+                        ? { budget_tokens: 24576 }
+                        : { budget_tokens: 32768 }),
+              },
+            }),
       ...(advancedOn && stripEncryptedReasoning ? { omit_encrypted_reasoning: true } : {}),
     };
   }
@@ -882,6 +943,7 @@ export default function ModelLab(): ReactNode {
     const toolRounds: Array<{ toolCalls: Array<{ name: string; args: string; result: string }> }> = [];
     let finalText = "";
     let finalReasoning = "";
+    let totalReasoningMs: number | undefined;
     let finalUsage: ChatStreamAccumulator["usage"];
     let ttfbMs: number | undefined;
     let turns = 0;
@@ -893,6 +955,7 @@ export default function ModelLab(): ReactNode {
       }
       turns += 1;
       const acc = createChatStreamAccumulator();
+      const turnStart = performance.now();
       const response = await postChat(
         key,
         {
@@ -912,6 +975,9 @@ export default function ModelLab(): ReactNode {
           onUpdate: (next) => {
             if (ttfbMs === undefined && (next.text.length > 0 || next.reasoning.length > 0))
               ttfbMs = performance.now() - startedAt;
+            if (totalReasoningMs === undefined && next.reasoning.length > 0) {
+              totalReasoningMs = performance.now() - turnStart;
+            }
             // Display merges finished turns with the live one; persistence
             // below keeps its own copies, so this object is render-only.
             liveRef.current = {
@@ -919,13 +985,19 @@ export default function ModelLab(): ReactNode {
               reasoning: next.reasoning,
               toolCalls: [],
             };
+            if (totalReasoningMs !== undefined) setLiveReasoningMs(totalReasoningMs);
             scheduleLiveFlush();
           },
         },
         controller.signal,
       );
-      finalText += acc.text;
-      if (acc.reasoning) finalReasoning += (finalReasoning ? "\n" : "") + acc.reasoning;
+      const tailFlush = flushThinkTagTail(acc.tagState);
+      finalText += acc.text + tailFlush.text;
+      const combinedReasoning = acc.reasoning + tailFlush.thought;
+      if (combinedReasoning) finalReasoning += (finalReasoning ? "\n" : "") + combinedReasoning;
+      if (totalReasoningMs === undefined && combinedReasoning.length > 0) {
+        totalReasoningMs = performance.now() - turnStart;
+      }
       if (acc.usage !== undefined) finalUsage = acc.usage;
       if (acc.finishReason !== "tool_calls" || acc.toolCalls.length === 0) break;
       wire.push({
@@ -960,7 +1032,9 @@ export default function ModelLab(): ReactNode {
       ts: new Date().toISOString(),
     };
     const withReasoning: StudioMessage =
-      finalReasoning.length === 0 ? base : { ...base, reasoning: finalReasoning };
+      finalReasoning.length === 0
+        ? base
+        : { ...base, reasoning: finalReasoning, ...(totalReasoningMs !== undefined ? { reasoningMs: Math.round(totalReasoningMs) } : {}) };
     const withTools: StudioMessage =
       displayCalls.length === 0 ? withReasoning : { ...withReasoning, toolRounds };
     const usage = finalUsage;
@@ -1059,6 +1133,7 @@ export default function ModelLab(): ReactNode {
       // Instant feedback: the assistant placeholder (shimmer + typing dots)
       // renders before the first byte arrives.
       liveRef.current = createChatStreamAccumulator();
+      setLiveReasoningMs(undefined);
       setLive(createChatStreamAccumulator());
       try {
         try {
@@ -1095,6 +1170,7 @@ export default function ModelLab(): ReactNode {
           rafRef.current = null;
         }
         liveRef.current = null;
+        setLiveReasoningMs(undefined);
         setLive(null);
         setToolStatus(null);
         setSending(false);
@@ -1383,7 +1459,7 @@ export default function ModelLab(): ReactNode {
                               {model ? model.split("/").slice(-1)[0] : "assistant"}
                             </div>
                             {message.reasoning ? (
-                              <Thinking reasoning={message.reasoning} streaming={false} />
+                              <Thinking reasoning={message.reasoning} streaming={false} reasoningMs={message.reasoningMs} />
                             ) : null}
                             <ToolChips message={message} />
                             <div style={{ fontSize: "13.5px", lineHeight: 1.65 }}>
@@ -1439,7 +1515,7 @@ export default function ModelLab(): ReactNode {
                             </div>
                           ) : null}
                         </div>
-                        <Thinking reasoning={live.reasoning} streaming={sending} />
+                        <Thinking reasoning={live.reasoning} streaming={sending && !live.text} reasoningMs={liveReasoningMs} />
                         <div style={{ fontSize: "13.5px", lineHeight: 1.65 }}>
                           {live.text ? (
                             <Markdown text={live.text} />
@@ -1816,27 +1892,243 @@ export default function ModelLab(): ReactNode {
                   >
                     Generate
                   </Button>
-                  <div style={{ flexShrink: 0 }}>
-                    <Select
-                      size="sm"
+                  <div ref={thinkDropdownRef} style={{ position: "relative", flexShrink: 0 }}>
+                    <button
+                      type="button"
+                      onClick={() => setThinkDropdownOpen((v) => !v)}
+                      aria-expanded={thinkDropdownOpen}
+                      title="Reasoning effort / thinking mode"
                       style={{
-                        width: "auto",
-                        minWidth: "76px",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "5px",
                         borderRadius: "9999px",
+                        border: think === "off" ? "1px solid var(--border-strong)" : "1px solid color-mix(in srgb, var(--accent) 30%, transparent)",
+                        background: think === "off" ? "var(--surface-muted)" : "var(--accent-soft)",
+                        color: think === "off" ? "var(--text-secondary)" : "var(--accent)",
+                        padding: "0 11px",
+                        height: "28px",
+                        fontSize: "11px",
+                        fontWeight: 600,
+                        cursor: "pointer",
+                      }}
+                    >
+                      <Brain size={12} />
+                      <span>Thinking: {THINK_LEVELS.find((l) => l.value === think)?.label ?? "High"}</span>
+                      <ChevronDown size={11} style={{ transform: thinkDropdownOpen ? "rotate(180deg)" : undefined }} />
+                    </button>
+                    {thinkDropdownOpen ? (
+                      <div
+                        style={{
+                          position: "absolute",
+                          bottom: "calc(100% + 8px)",
+                          left: 0,
+                          minWidth: "168px",
+                          background: "var(--popover-bg)",
+                          border: "1px solid var(--border-strong)",
+                          borderRadius: "12px",
+                          boxShadow: "0 12px 32px rgba(0,0,0,0.35)",
+                          padding: "5px",
+                          zIndex: 60,
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: "2px",
+                        }}
+                      >
+                        <div style={{ fontSize: "10px", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--text-tertiary)", padding: "4px 8px 6px" }}>
+                          Thinking effort
+                        </div>
+                        {THINK_LEVELS.map((opt) => {
+                          const active = think === opt.value;
+                          return (
+                            <button
+                              key={opt.value}
+                              type="button"
+                              onClick={() => {
+                                setThink(opt.value);
+                                setThinkDropdownOpen(false);
+                              }}
+                              style={{
+                                display: "flex",
+                                alignItems: "center",
+                                justifyContent: "space-between",
+                                border: "none",
+                                background: active ? "var(--accent-soft)" : "transparent",
+                                color: active ? "var(--accent)" : "var(--text-primary)",
+                                borderRadius: "7px",
+                                padding: "6px 9px",
+                                fontSize: "12px",
+                                fontWeight: active ? 700 : 500,
+                                cursor: "pointer",
+                                textAlign: "left",
+                              }}
+                            >
+                              <span>{opt.label}</span>
+                              {active ? <Check size={13} /> : null}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ) : null}
+                  </div>
+                  <div ref={keyDropdownRef} style={{ position: "relative", flexShrink: 0 }}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setKeyDropdownOpen((v) => !v);
+                        void apiKeys.refetch();
+                      }}
+                      aria-expanded={keyDropdownOpen}
+                      title="Choose which gateway API key Model Lab uses"
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "5px",
                         border: "1px solid transparent",
+                        borderRadius: "9999px",
                         background: "var(--surface-muted)",
+                        color: "var(--text-secondary)",
                         padding: "0 10px",
                         height: "28px",
                         fontSize: "11px",
+                        fontWeight: 600,
+                        cursor: "pointer",
+                        maxWidth: "230px",
+                        borderColor: "var(--inner-border)",
                       }}
-                      value={think}
-                      onValueChange={(value) => {
-                        const option = THINK_LEVELS.find((level) => level.value === value);
-                        if (option !== undefined) setThink(option.value);
-                      }}
-                      options={THINK_LEVELS}
-                      aria-label="Thinking level"
-                    />
+                    >
+                      <KeyRound size={12} style={{ flexShrink: 0 }} />
+                      <span style={{ flexShrink: 0, color: "var(--text-primary)" }}>API Key:</span>
+                      <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        {activeKeyLabel}
+                      </span>
+                      <ChevronDown size={11} style={{ flexShrink: 0 }} />
+                    </button>
+                    {keyDropdownOpen ? (
+                      <div
+                        style={{
+                          position: "absolute",
+                          bottom: "calc(100% + 8px)",
+                          right: 0,
+                          width: "270px",
+                          maxWidth: "calc(100vw - 32px)",
+                          background: "var(--popover-bg)",
+                          border: "1px solid var(--border-strong)",
+                          borderRadius: "12px",
+                          boxShadow: "0 12px 32px rgba(0,0,0,0.35)",
+                          padding: "6px",
+                          zIndex: 60,
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: "3px",
+                        }}
+                      >
+                        <div style={{ fontSize: "10px", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--text-tertiary)", padding: "4px 8px 6px" }}>
+                          Gateway API key
+                        </div>
+                        <button
+                          type="button"
+                          onClick={useAutoKey}
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            border: "none",
+                            background: readStorage(STUDIO_MANUAL_KEY_FLAG) !== "1" ? "var(--accent-soft)" : "transparent",
+                            color: "var(--text-primary)",
+                            borderRadius: "7px",
+                            padding: "7px 9px",
+                            fontSize: "12px",
+                            cursor: "pointer",
+                            textAlign: "left",
+                          }}
+                        >
+                          <span>
+                            <span style={{ fontWeight: 600, display: "block" }}>Auto playground key</span>
+                            <span style={{ fontSize: "10.5px", color: "var(--text-secondary)" }}>Issued &amp; refreshed by console</span>
+                          </span>
+                          {readStorage(STUDIO_MANUAL_KEY_FLAG) !== "1" ? <Check size={13} color="var(--accent)" /> : null}
+                        </button>
+                        <div style={{ height: "1px", background: "var(--inner-border)", margin: "4px 2px" }} />
+                        {apiKeys.isPending ? (
+                          <div style={{ fontSize: "11px", color: "var(--text-tertiary)", padding: "6px 8px" }}>Loading keys…</div>
+                        ) : selectableKeys.length === 0 ? (
+                          <div style={{ fontSize: "11px", color: "var(--text-tertiary)", padding: "6px 8px" }}>
+                            No personal keys with recoverable secrets. Create one under API Credentials or paste below.
+                          </div>
+                        ) : (
+                          <div style={{ maxHeight: "190px", overflowY: "auto", display: "flex", flexDirection: "column", gap: "2px" }}>
+                            {selectableKeys.map((key) => {
+                              const selected = activeKeyId === key.id && readStorage(STUDIO_MANUAL_KEY_FLAG) === "1";
+                              return (
+                                <button
+                                  key={key.id}
+                                  type="button"
+                                  disabled={revealKey.isPending}
+                                  onClick={() => void useExistingKey(key.id)}
+                                  style={{
+                                    display: "flex",
+                                    alignItems: "center",
+                                    justifyContent: "space-between",
+                                    gap: "8px",
+                                    border: "none",
+                                    background: selected ? "var(--accent-soft)" : "transparent",
+                                    color: "var(--text-primary)",
+                                    borderRadius: "7px",
+                                    padding: "7px 9px",
+                                    fontSize: "11.5px",
+                                    cursor: "pointer",
+                                    textAlign: "left",
+                                  }}
+                                >
+                                  <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>
+                                    <span style={{ fontWeight: 600, display: "block" }}>{key.label || key.id.slice(0, 8)}</span>
+                                    {key.keyPrefix ? <span style={{ fontSize: "10px", color: "var(--text-secondary)", fontFamily: "var(--font-mono)" }}>{key.keyPrefix}…</span> : null}
+                                  </span>
+                                  {selected ? <Check size={13} color="var(--accent)" style={{ flexShrink: 0 }} /> : null}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                        <div style={{ display: "flex", gap: "5px", padding: "6px 2px 2px", borderTop: "1px solid var(--inner-border)", marginTop: "4px" }}>
+                          <input
+                            value={manualKeyDraft}
+                            onChange={(e) => setManualKeyDraft(e.target.value)}
+                            placeholder="Paste lr_… key"
+                            style={{
+                              flex: 1,
+                              minWidth: 0,
+                              fontSize: "11px",
+                              padding: "5px 8px",
+                              borderRadius: "6px",
+                              border: "1px solid var(--inner-border)",
+                              background: "var(--surface-1)",
+                              color: "var(--text-primary)",
+                              outline: "none",
+                            }}
+                          />
+                          <button
+                            type="button"
+                            disabled={manualKeyDraft.trim().length === 0}
+                            onClick={() => adoptKey(manualKeyDraft.trim(), null)}
+                            style={{
+                              fontSize: "11px",
+                              fontWeight: 600,
+                              padding: "5px 9px",
+                              borderRadius: "6px",
+                              border: "none",
+                              background: "var(--accent)",
+                              color: "#fff",
+                              cursor: manualKeyDraft.trim().length > 0 ? "pointer" : "default",
+                              opacity: manualKeyDraft.trim().length > 0 ? 1 : 0.5,
+                            }}
+                          >
+                            Use
+                          </button>
+                        </div>
+                      </div>
+                    ) : null}
                   </div>
                   <div ref={sessionRef} style={{ position: "relative" }}>
                     <button
