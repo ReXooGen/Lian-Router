@@ -464,13 +464,31 @@ export function EditProviderModal({
   }, [open, source]);
 
   const acceptIconFile = (file: File) => {
-    const okTypes = ["image/png", "image/webp", "image/gif", "image/jpeg"];
-    if (!okTypes.includes(file.type)) {
-      setIconError("Icon must be PNG, WebP, GIF, or JPEG.");
+    const okTypes = ["image/png", "image/webp", "image/gif", "image/jpeg", "image/svg+xml"];
+    const isSvg = file.type === "image/svg+xml" || file.name.toLowerCase().endsWith(".svg");
+    if (!isSvg && !okTypes.includes(file.type)) {
+      setIconError("Icon must be PNG, WebP, GIF, JPEG, or SVG.");
       return;
     }
     if (file.size > 300_000) {
       setIconError("Icon exceeds the 300 KB limit.");
+      return;
+    }
+    if (isSvg) {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const text = typeof reader.result === "string" ? reader.result : "";
+        if (!/<svg[\s>]/i.test(text) || /<script\b|\son\w+\s*=|javascript:/i.test(text)) {
+          setIconError("SVG icon is invalid or contains script/event handlers.");
+          return;
+        }
+        const base64 = btoa(String.fromCharCode(...new TextEncoder().encode(text)));
+        setIconPreview(`data:image/svg+xml;base64,${base64}`);
+        setIconDirty(true);
+        setIconError(null);
+      };
+      reader.onerror = () => setIconError("Could not read the SVG icon file.");
+      reader.readAsText(file);
       return;
     }
     const reader = new FileReader();
@@ -648,7 +666,7 @@ export function EditProviderModal({
             ref={iconInputRef}
             hidden
             type="file"
-            accept="image/png,image/webp,image/gif,image/jpeg"
+            accept="image/png,image/webp,image/gif,image/jpeg,image/svg+xml,.svg"
             onChange={(e) => {
               const file = e.target.files?.[0];
               e.target.value = "";

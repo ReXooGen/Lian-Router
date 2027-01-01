@@ -9,15 +9,11 @@ import {
   Check,
   Copy,
   Database,
-  DollarSign,
   Eye,
   EyeOff,
-  Maximize2,
-  Minimize2,
   Radio,
-  Scaling,
-  Sigma,
-  Wrench,
+  Search,
+  X,
 } from "lucide-react";
 import {
   Area,
@@ -30,9 +26,10 @@ import {
 } from "recharts";
 import { Button } from "../components/ui/button";
 import { Card, CardBody, CardHeader } from "../components/ui/card";
-import { DataTable, StatCard } from "../components/ui/layout";
+
 import { EmptyState, ErrorState, LoadingState } from "../components/ui/state";
 import { Drawer } from "../components/ui/drawer";
+import { ProviderIcon } from "../components/ProviderIcon";
 import { Select } from "../components/ui/select";
 import { Inline } from "../components/ui/inline";
 import { Stack } from "../components/ui/stack";
@@ -61,12 +58,10 @@ import {
   DEFAULT_TOKEN_SCALE,
   RAW_TOKEN_SCALE,
   TOKEN_SCALE_AUTO,
-  TOKEN_SCALES,
   formatBytes,
   formatDuration,
   formatNumber,
   formatTokens,
-  tokenScaleIndex,
   tokenScaleValue,
 } from "../lib/format";
 
@@ -75,9 +70,7 @@ type Metric = "requests" | "tokens" | "cached";
 type Dimension = UsageDimension;
 
 /** Breakdown rows visible before the list scrolls; the rest scrolls inside. */
-const BREAKDOWN_VISIBLE_ROWS = 5;
 /** Row box (12px + 12px padding, ~17px content) plus the 8px flex gap. */
-const BREAKDOWN_ROW_HEIGHT = 49;
 
 
 /**
@@ -206,20 +199,6 @@ function statusCode(
   }
 }
 
-/** One-line explainer for the actual client-facing HTTP status. */
-function statusExplainer(
-  status: string,
-  errorKind: string | undefined,
-  httpStatus?: number,
-): string {
-  if (httpStatus === 499 || status === "cancelled") {
-    return `499 · client aborted the request (${errorKind ?? "cancelled"}) — not a gateway error`;
-  }
-  if (httpStatus === 200 || status === "completed") return "200 · request succeeded";
-  const code = httpStatus ?? statusCode(status).code;
-  return errorKind ? `${code} · ${errorKind}` : String(code);
-}
-
 /**
  * `200` confirms success, `499` names the client abort so a cancelled row is
  * never mistaken for a gateway error. Pure display — no error totals change.
@@ -290,6 +269,32 @@ function StatusCodeWithExplainer({
     </span>
   );
 }
+
+
+/** One-line explainer for the actual client-facing HTTP status. */
+function statusExplainer(
+  status: string,
+  errorKind: string | undefined,
+  httpStatus?: number,
+): string {
+  if (httpStatus === 499 || status === "cancelled") {
+    return `499 · client aborted the request (${errorKind ?? "cancelled"}) — not a gateway error`;
+  }
+  if (httpStatus === 200 || status === "completed") return "200 · request succeeded";
+  const code = httpStatus ?? statusCode(status).code;
+  return errorKind ? `${code} · ${errorKind}` : String(code);
+}
+
+/**
+ * `200` confirms success, `499` names the client abort so a cancelled row is
+ * never mistaken for a gateway error. Pure display — no error totals change.
+ */
+
+
+/**
+ * `200` confirms success, `499` names the client abort so a cancelled row is
+ * never mistaken for a gateway error. Pure display — no error totals change.
+ */
 function errorMessageFor(errorKind: string | undefined): string {
   const messages: Record<string, string> = {
     transport_closed: "request was cancelled by client",
@@ -416,36 +421,16 @@ type PanelKey = "traffic" | "breakdown";
  * side-by-side layout cannot do on its own, for a chart or list that needs the
  * full row.
  */
-function PanelWidthToggle({
-  label,
-  wide,
-  onToggleWide,
-}: {
-  readonly label: string;
-  readonly wide: boolean;
-  readonly onToggleWide: () => void;
-}): ReactNode {
-  return (
-    <Button
-      size="icon"
-      variant="ghost"
-      aria-label={wide ? `Restore ${label} width` : `Widen ${label}`}
-      aria-pressed={wide}
-      title={wide ? "Restore width" : "Widen"}
-      icon={wide ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
-      onClick={onToggleWide}
-    />
-  );
-}
 
 function ChartPanel({ period, metric }: { readonly period: Period; readonly metric: Metric }): ReactNode {
   const chartQuery = useUsageChart(period);
   const reducedMotion = useReducedMotion();
-  const buckets = useMemo(
-    () => (chartQuery.data?.buckets ?? []).map((bucket) => ({ ...bucket, total: bucket.input + bucket.output })),
-    [chartQuery.data],
-  );
-  const dataKey = metric === "requests" ? "requests" : metric === "cached" ? "cached" : "total";
+  const buckets = useMemo(() => chartQuery.data?.buckets ?? [], [chartQuery.data]);
+  const formatTickTime = (iso: string): string => {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return iso.slice(11, 16);
+    return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  };
   if (chartQuery.isPending && buckets.length === 0) {
     return <LoadingState label="Loading chart…" />;
   }
@@ -460,54 +445,183 @@ function ChartPanel({ period, metric }: { readonly period: Period; readonly metr
       />
     );
   }
+  const isTokens = metric === "tokens";
+  const tooltipStyle = {
+    background: "var(--surface-2)",
+    border: "1px solid var(--inner-border)",
+    borderRadius: 10,
+    fontSize: 11.5,
+    color: "var(--text-primary)",
+  };
   return (
-    <div style={{ height: "224px" }}>
-      <ResponsiveContainer width="100%" height="100%">
-        <AreaChart data={buckets} margin={{ top: 8, right: 8, left: -14, bottom: 0 }}>
-          <defs>
-            <linearGradient id="usageChartFill" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="var(--accent)" stopOpacity={0.45} />
-              <stop offset="100%" stopColor="var(--accent)" stopOpacity={0.02} />
-            </linearGradient>
-          </defs>
-          <CartesianGrid stroke="var(--inner-border)" strokeDasharray="3 3" vertical={false} />
-          <XAxis
-            dataKey="t"
-            tick={{ fontSize: 10, fill: "var(--text-tertiary)" }}
-            tickFormatter={(value: string) => value.slice(5, 16)}
-            axisLine={false}
-            tickLine={false}
-            minTickGap={28}
-          />
-          <YAxis
-            tick={{ fontSize: 10, fill: "var(--text-tertiary)" }}
-            axisLine={false}
-            tickLine={false}
-            tickFormatter={(value: number) => formatTokens(value)}
-            width={48}
-          />
-          <Tooltip
-            contentStyle={{
-              background: "var(--surface-2)",
-              border: "1px solid var(--inner-border)",
-              borderRadius: 12,
-              fontSize: 12,
-              color: "var(--text-primary)",
-            }}
-            formatter={(value) => [formatNumber(Number(value)), metric]}
-            labelFormatter={(label) => formatDateTime(String(label))}
-          />
-          <Area
-            type="monotone"
-            dataKey={dataKey}
-            stroke="var(--accent)"
-            strokeWidth={2}
-            fill="url(#usageChartFill)"
-            isAnimationActive={!reducedMotion}
-            animationDuration={250}
-          />
-        </AreaChart>
-      </ResponsiveContainer>
+    <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+      <div style={{ height: "232px" }}>
+        <ResponsiveContainer width="100%" height="100%">
+          <AreaChart data={buckets} margin={{ top: 8, right: 12, left: -6, bottom: 0 }}>
+            <defs>
+              <linearGradient id="usageChartInputGrad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="#2dd4bf" stopOpacity={0.35} />
+                <stop offset="100%" stopColor="#2dd4bf" stopOpacity={0.02} />
+              </linearGradient>
+              <linearGradient id="usageChartOutputGrad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="#fb923c" stopOpacity={0.28} />
+                <stop offset="100%" stopColor="#fb923c" stopOpacity={0.02} />
+              </linearGradient>
+              <linearGradient id="usageChartSingleGrad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="#60a5fa" stopOpacity={0.35} />
+                <stop offset="100%" stopColor="#60a5fa" stopOpacity={0.02} />
+              </linearGradient>
+            </defs>
+            <CartesianGrid stroke="var(--inner-border)" strokeDasharray="3 3" vertical={false} />
+            <XAxis
+              dataKey="t"
+              tick={{ fontSize: 10, fill: "var(--text-tertiary)" }}
+              tickFormatter={formatTickTime}
+              axisLine={false}
+              tickLine={false}
+              minTickGap={32}
+            />
+            <YAxis
+              tick={{ fontSize: 10, fill: "var(--text-tertiary)" }}
+              axisLine={false}
+              tickLine={false}
+              tickFormatter={(value: number) => (metric === "requests" ? formatNumber(value) : formatTokens(value))}
+              width={46}
+            />
+            <Tooltip
+              contentStyle={tooltipStyle}
+              formatter={(value, name) => [
+                formatNumber(Number(value)),
+                name === "input" ? "Input" : name === "output" ? "Output" : name === "cached" ? "Cached" : "Requests",
+              ]}
+              labelFormatter={(label) => formatDateTime(String(label))}
+            />
+            {isTokens ? <Area type="monotone" dataKey="input" name="input" stroke="#2dd4bf" strokeWidth={2.2} fill="url(#usageChartInputGrad)" isAnimationActive={!reducedMotion} animationDuration={250} /> : null}
+            {isTokens ? <Area type="monotone" dataKey="output" name="output" stroke="#fb923c" strokeWidth={2} fill="url(#usageChartOutputGrad)" isAnimationActive={!reducedMotion} animationDuration={250} /> : null}
+            {metric === "requests" ? <Area type="monotone" dataKey="requests" name="requests" stroke="#60a5fa" strokeWidth={2.2} fill="url(#usageChartSingleGrad)" isAnimationActive={!reducedMotion} animationDuration={250} /> : null}
+            {metric === "cached" ? <Area type="monotone" dataKey="cached" name="cached" stroke="#c084fc" strokeWidth={2.2} fill="url(#usageChartSingleGrad)" isAnimationActive={!reducedMotion} animationDuration={250} /> : null}
+          </AreaChart>
+        </ResponsiveContainer>
+      </div>
+      <div style={{ display: "flex", alignItems: "center", gap: "16px", fontSize: "10.5px", color: "var(--text-secondary)", paddingLeft: "6px" }}>
+        {isTokens ? (
+          <div style={{ display: "flex", alignItems: "center", gap: "16px" }}>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
+              <span style={{ width: "12px", height: "3px", borderRadius: "2px", background: "#2dd4bf" }} /> Input tokens
+            </span>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
+              <span style={{ width: "12px", height: "3px", borderRadius: "2px", background: "#fb923c" }} /> Output tokens
+            </span>
+          </div>
+        ) : (
+          <span style={{ color: "var(--text-tertiary)" }}>
+            {metric === "cached" ? "Cached prompt tokens per bucket (jam lokal browser)" : "Completed requests per bucket (jam lokal browser)"}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+type BrandKey =
+  | "kimi"
+  | "deepseek"
+  | "zai"
+  | "openai"
+  | "claude"
+  | "gemini"
+  | "qwen"
+  | "minimax"
+  | "mistral"
+  | "grok"
+  | "llama"
+  | "workbuddy";
+
+const BRAND_META: Record<BrandKey, { label: string; asset?: string; svg?: string; bg: string; fg: string }> = {
+  kimi: { label: "Kimi", asset: "kimi-code.webp", bg: "#18181b", fg: "#ffffff" },
+  deepseek: { label: "DeepSeek", asset: "deepseek.webp", bg: "#101b33", fg: "#4d8dff" },
+  zai: {
+    label: "Z.ai",
+    bg: "#2b213f",
+    fg: "#b794f6",
+    svg: '<svg viewBox="0 0 24 24" width="18" height="18" fill="#a78bfa" xmlns="http://www.w3.org/2000/svg"><path d="M12.105 2L9.927 4.953H.653L2.83 2h9.276zM23.254 19.048L21.078 22h-9.242l2.174-2.952h9.244zM24 2L9.264 22H0L14.736 2H24z"/></svg>',
+  },
+  openai: {
+    label: "OpenAI",
+    asset: "openai-light.svg",
+    bg: "#1c1c1f",
+    fg: "#f4f4f5",
+  },
+  claude: { label: "Claude", asset: "claude.webp", bg: "#2a211b", fg: "#d97757" },
+  gemini: { label: "Gemini", asset: "gemini.webp", bg: "#152238", fg: "#60a5fa" },
+  qwen: { label: "Qwen", asset: "qwen.webp", bg: "#231e3d", fg: "#a78bfa" },
+  minimax: { label: "MiniMax", asset: "minimax.webp", bg: "#2a1b24", fg: "#f43f5e" },
+  mistral: { label: "Mistral", asset: "mistral.webp", bg: "#2c1f12", fg: "#fb923c" },
+  grok: { label: "Grok", asset: "xai.webp", bg: "#1c1c1e", fg: "#e4e4e7" },
+  llama: { label: "Llama", bg: "#172554", fg: "#60a5fa" },
+  workbuddy: { label: "WorkBuddy", asset: "codebuddy.webp", bg: "#172554", fg: "#60a5fa" },
+};
+
+function detectModelBrand(text: string): BrandKey | null {
+  const v = text.toLowerCase();
+  if (v.includes("kimi") || v.includes("moonshot")) return "kimi";
+  if (v.includes("deepseek")) return "deepseek";
+  if (v.includes("glm") || v.startsWith("zai") || v.includes("z-ai") || v.includes("/zai")) return "zai";
+  if (v.includes("gpt") || v.includes("openai") || v.includes("codex") || v.startsWith("o1") || v.startsWith("o3") || v.startsWith("o4")) return "openai";
+  if (v.includes("claude") || v.includes("anthropic")) return "claude";
+  if (v.includes("gemini") || v.includes("google")) return "gemini";
+  if (v.includes("qwen") || v.includes("qwq")) return "qwen";
+  if (v.includes("minimax") || v.includes("abab")) return "minimax";
+  if (v.includes("mistral") || v.includes("mixtral")) return "mistral";
+  if (v.includes("grok") || v.includes("xai")) return "grok";
+  if (v.includes("llama")) return "llama";
+  return null;
+}
+
+function ModelBrandIcon({
+  text,
+  size = 28,
+}: {
+  readonly text: string;
+  readonly size?: number;
+}): ReactNode {
+  const brand = detectModelBrand(text);
+  const meta = brand ? BRAND_META[brand] : null;
+  const initials = text.replace(/[^a-zA-Z0-9]/g, "").slice(0, 2).toUpperCase() || "?";
+  return (
+    <div
+      aria-hidden="true"
+      style={{
+        width: `${size}px`,
+        height: `${size}px`,
+        borderRadius: "7px",
+        background: meta ? meta.bg : "var(--surface-2)",
+        border: "1px solid var(--inner-border)",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        flexShrink: 0,
+        overflow: "hidden",
+        color: meta ? meta.fg : "var(--text-secondary)",
+      }}
+    >
+      {meta?.asset ? (
+        <img
+          src={`${import.meta.env.BASE_URL}providers/${meta.asset}`}
+          alt=""
+          width={size - 4}
+          height={size - 4}
+          loading="lazy"
+          decoding="async"
+          style={{ width: `${size - 4}px`, height: `${size - 4}px`, objectFit: "contain" }}
+        />
+      ) : meta?.svg ? (
+        <span style={{ display: "inline-flex" }} dangerouslySetInnerHTML={{ __html: meta.svg }} />
+      ) : brand === "llama" ? (
+        <span style={{ fontSize: "13px", fontWeight: 800 }}>∞</span>
+      ) : (
+        <span style={{ fontSize: `${Math.max(10, Math.floor(size * 0.4))}px`, fontWeight: 700 }}>{initials}</span>
+      )}
     </div>
   );
 }
@@ -517,7 +631,6 @@ function BreakdownSnapshot({
   dimension,
   onDimensionChange,
   wide,
-  onToggleWide,
 }: {
   readonly period: Period;
   readonly dimension: Dimension;
@@ -539,14 +652,10 @@ function BreakdownSnapshot({
     return `${rows.length} ${plural} · ${formatNumber(totalRequests)} hits · ${pct}% ok`;
   })();
   return (
-    <Card className={wide ? "grid-span-full" : ""}>
+    <Card className={wide ? "grid-span-full" : ""} style={{ height: "100%" }}>
       <CardHeader
-        title="Breakdown"
+        title="Top breakdown"
         subtitle={breakdownSubtitle}
-        icon={<Wrench size={16} />}
-        leading={
-          <PanelWidthToggle label="Breakdown" wide={wide} onToggleWide={onToggleWide} />
-        }
         action={
           <PillTabs
             ariaLabel="Breakdown dimension"
@@ -555,9 +664,8 @@ function BreakdownSnapshot({
             options={[
               { id: "model", label: "Model" },
               { id: "provider", label: "Provider" },
-              { id: "client", label: "Client" },
-              { id: "client_ip", label: "Client IP" },
               { id: "key", label: "Key" },
+              { id: "client", label: "Client" },
             ]}
           />
         }
@@ -574,8 +682,8 @@ function BreakdownSnapshot({
             style={{
               display: "flex",
               flexDirection: "column",
-              gap: "8px",
-              maxHeight: `${BREAKDOWN_VISIBLE_ROWS * BREAKDOWN_ROW_HEIGHT}px`,
+              gap: "6px",
+              maxHeight: "292px",
               overflowY: "auto",
               paddingRight: "2px",
             }}
@@ -589,60 +697,91 @@ function BreakdownSnapshot({
                     ? (row.label ?? `${row.name.slice(0, 8)}…`)
                     : row.name;
               const okCount = Math.max(0, row.requests - row.errors);
+              const shortName =
+                dimension === "model" && displayName.includes("/")
+                  ? displayName.split("/").slice(1).join("/")
+                  : displayName;
               return (
                 <div
                   key={row.name}
-                  title={`${displayName} · ${formatNumber(row.requests)} hits · ${formatNumber(okCount)} ok · ${formatNumber(row.total)} tokens · ${formatUsd(row.costUsd)}`}
+                  title={`Filter by ${dimension}: ${displayName} · ${formatNumber(row.requests)} hits (${formatNumber(okCount)} ok) · ${formatTokens(row.total)} tokens`}
                   style={{
-                    position: "relative",
+                    textAlign: "left",
                     flexShrink: 0,
-                    overflow: "hidden",
                     borderRadius: "10px",
                     border: "1px solid var(--inner-border)",
                     background: "var(--surface-2)",
+                    padding: "7px 10px",
+                    width: "100%",
                   }}
                 >
-                  <div
-                    aria-hidden="true"
-                    style={{
-                      position: "absolute",
-                      inset: 0,
-                      width: `${pct}%`,
-                      background:
-                        "linear-gradient(to right, color-mix(in srgb, var(--accent) 20%, transparent), transparent)",
-                    }}
-                  />
-                  <div
-                    style={{
-                      position: "relative",
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      gap: "8px",
-                      padding: "10px 12px",
-                    }}
-                  >
-                    <span
-                      className="truncate"
-                      style={{ minWidth: 0, flex: 1, fontFamily: "var(--font-mono)", fontSize: "11px", fontWeight: 600 }}
-                    >
-                      {displayName}
+                  <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+                    {dimension === "provider" ? (
+                      <ProviderIcon icon={row.name} name={displayName} size={28} />
+                    ) : dimension === "model" ? (
+                      <ModelBrandIcon text={displayName} size={28} />
+                    ) : (
+                      <div
+                        aria-hidden="true"
+                        style={{
+                          width: "28px",
+                          height: "28px",
+                          borderRadius: "7px",
+                          background: "var(--surface-1)",
+                          border: "1px solid var(--inner-border)",
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "center",
+                          fontSize: "11px",
+                          fontWeight: 700,
+                          color: "var(--text-secondary)",
+                          flexShrink: 0,
+                        }}
+                      >
+                        {dimension === "key" ? "K" : "C"}
+                      </div>
+                    )}
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px" }}>
+                        <span
+                          className="truncate"
+                          style={{ minWidth: 0, fontFamily: "var(--font-mono)", fontSize: "11.5px", fontWeight: 600, color: "var(--text-primary)" }}
+                        >
+                          {shortName}
+                        </span>
+                        <span style={{ flexShrink: 0, fontSize: "11.5px", fontWeight: 700, color: "var(--text-primary)", fontVariantNumeric: "tabular-nums" }}>
+                          {formatTokens(row.total)}
+                        </span>
+                      </div>
+                      <div
+                        style={{
+                          marginTop: "5px",
+                          height: "7px",
+                          width: "100%",
+                          borderRadius: "999px",
+                          background: "color-mix(in srgb, var(--text-tertiary) 22%, transparent)",
+                          overflow: "hidden",
+                        }}
+                      >
+                        <div
+                          style={{
+                            width: `${pct}%`,
+                            height: "100%",
+                            borderRadius: "999px",
+                            background: "#38bdf8",
+                            boxShadow: "0 0 8px rgba(56, 189, 248, 0.35)",
+                          }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: "4px", paddingLeft: "38px", fontSize: "10px", color: "var(--text-secondary)" }}>
+                    <span>
+                      {formatNumber(row.requests)} hits ·{" "}
+                      <span style={{ color: row.errors > 0 ? "var(--orange)" : "var(--green)" }}>{formatNumber(okCount)} ok</span>
                     </span>
-                    <span
-                      style={{
-                        flexShrink: 0,
-                        fontSize: "10px",
-                        color: "var(--text-secondary)",
-                        fontVariantNumeric: "tabular-nums",
-                      }}
-                    >
-                      {formatNumber(row.requests)} hit · {formatNumber(okCount)} ok
-                    </span>
-                    <span style={{ flexShrink: 0, fontSize: "11px", fontWeight: 700, color: "var(--orange)" }}>
-                      {formatUsd(row.costUsd)}
-                    </span>
-                    <span style={{ flexShrink: 0, fontSize: "11px", fontWeight: 700, color: "var(--purple)" }}>
-                      {formatTokens(row.total)}
+                    <span style={{ color: row.costUsd && row.costUsd > 0 ? "var(--orange)" : "var(--text-tertiary)", fontWeight: 600 }}>
+                      {row.costUsd !== null ? formatUsd(row.costUsd) : "—"}
                     </span>
                   </div>
                 </div>
@@ -654,9 +793,6 @@ function BreakdownSnapshot({
     </Card>
   );
 }
-
-
-
 
 function FlowNode({
   title,
@@ -1068,68 +1204,6 @@ function InFlightPill({ count, live }: { count: number | null; live: boolean }):
  * abbreviated form are both one click away with no dead end. Hidden when the
  * value is so small that no unit would compress it.
  */
-function TokenScaleSwitch({
-  label,
-  value,
-  scale,
-  onChange,
-}: {
-  label: string;
-  value: number | null | undefined;
-  scale: number;
-  onChange: (next: number) => void;
-}): ReactNode {
-  const auto =
-    value === null || value === undefined || !Number.isFinite(value)
-      ? null
-      : tokenScaleIndex(value);
-  if (auto === null || auto >= RAW_TOKEN_SCALE) return null;
-  const next =
-    scale === TOKEN_SCALE_AUTO
-      ? Math.min(auto + 1, RAW_TOKEN_SCALE)
-      : scale >= RAW_TOKEN_SCALE
-        ? TOKEN_SCALE_AUTO
-        : scale + 1;
-  const currentName =
-    scale === TOKEN_SCALE_AUTO
-      ? TOKEN_SCALES[auto]?.suffix ?? "raw"
-      : scale >= RAW_TOKEN_SCALE
-        ? "raw"
-        : TOKEN_SCALES[scale]?.suffix ?? "raw";
-  const nextName =
-    next === TOKEN_SCALE_AUTO
-      ? "default unit"
-      : next >= RAW_TOKEN_SCALE
-        ? "exact count"
-        : TOKEN_SCALES[next]?.suffix;
-  return (
-    <button
-      type="button"
-      aria-label={`${label}: currently ${currentName}, switch to ${nextName}`}
-      title={`Show ${nextName}`}
-      onClick={() => onChange(next)}
-      style={{
-        display: "inline-flex",
-        alignItems: "center",
-        gap: "4px",
-        padding: "3px 7px",
-        border: "1px solid var(--inner-border)",
-        borderRadius: "999px",
-        background: "var(--surface-2)",
-        color: "var(--text-secondary)",
-        cursor: "pointer",
-        fontFamily: "var(--font-mono)",
-        fontSize: "10px",
-        fontWeight: 700,
-        letterSpacing: "0.04em",
-        lineHeight: 1,
-      }}
-    >
-      <Scaling size={11} aria-hidden="true" />
-      {currentName}
-    </button>
-  );
-}
 
 
 /**
@@ -1307,8 +1381,6 @@ export default function Usage(): ReactNode {
   useUsageLive();
   const summary = summaryQuery.data?.totals;
   const requestItems = requestsQuery.data?.items ?? [];
-  const countForStatus = (status: number): number =>
-    summary?.statusCounts.find((item) => item.status === status)?.count ?? 0;
   const toggleRequestStatus = (status: number): void => {
     setRequestLimit(50);
     setRequestStatusFilter((current) => (current === status ? null : status));
@@ -1333,86 +1405,200 @@ export default function Usage(): ReactNode {
   const setParam = (key: string, value: string) => {
     setSearchParams((current) => withParam(current, key, value), { replace: true });
   };
-  const setTokenScale = (next: number) => {
-    setSearchParams(
-      (current) => {
-        const params = new URLSearchParams(current);
-        if (next === DEFAULT_TOKEN_SCALE) params.delete("scale");
-        else if (next === TOKEN_SCALE_AUTO) params.set("scale", "auto");
-        else params.set("scale", String(next));
-        return params;
-      },
-      { replace: true },
-    );
-  };
+  const [searchQuery, setSearchQuery] = useState("");
+  const [providerFilter, setProviderFilter] = useState("");
+  const [apiKeyFilter, setApiKeyFilter] = useState("");
+  const [errorGroupFilter, setErrorGroupFilter] = useState<"all" | "ok" | "err">("all");
+
+  const providerOptions = useMemo(() => {
+    const names = new Set<string>();
+    for (const r of requestItems) if (r.providerId) names.add(r.providerId);
+    return [...names].sort().map((id) => ({ value: id, label: providerDisplayName(id) }));
+  }, [requestItems]);
+
+  const apiKeyOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const k of apiKeysQuery.data ?? []) {
+      if (k.keyMode === "personal") map.set(k.id, k.label || k.keyPrefix || k.id.slice(0, 8));
+    }
+    for (const r of requestItems) {
+      if (r.apiKeyId && !map.has(r.apiKeyId)) map.set(r.apiKeyId, r.apiKeyLabel ?? r.apiKeyId.slice(0, 8));
+    }
+    return [...map.entries()].map(([value, label]) => ({ value, label }));
+  }, [apiKeysQuery.data, requestItems]);
+
+  const filteredRequestItems = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return requestItems.filter((row) => {
+      if (providerFilter && row.providerId !== providerFilter) return false;
+      if (apiKeyFilter && row.apiKeyId !== apiKeyFilter) return false;
+      if (errorGroupFilter === "ok" && ((row.httpStatus ?? 200) >= 400)) return false;
+      if (errorGroupFilter === "err" && (row.httpStatus ?? 200) < 400) return false;
+      if (!q) return true;
+      const haystack = [row.model, row.providerId, row.apiKeyLabel, row.clientName, row.userAgent, row.errorKind, row.status, row.httpStatus].filter(Boolean).join(" ").toLowerCase();
+      return haystack.includes(q);
+    });
+  }, [requestItems, searchQuery, providerFilter, apiKeyFilter, errorGroupFilter]);
+
+  const okRate = useMemo(() => {
+    if (!summary || !summary.requests) return null;
+    const ok = Math.max(0, summary.requests - summary.errors - (summary.cancelled ?? 0));
+    return Math.round((ok / summary.requests) * 1000) / 10;
+  }, [summary]);
+
+  const avgPerReq = summary && summary.requests > 0 ? Math.round(summary.inputTokens / summary.requests) : 0;
 
   return (
-    <Stack gap="16px">
-      <div className="metric-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))" }}>
-        <StatCard
-          label="Requests"
-          value={summaryQuery.isPending ? "…" : formatNumber(summary?.requests)}
-          detail={`${periodLabel(period)} · ${flight.count ?? 0} in flight`}
-          icon={<Activity size={13} />}
-        />
-        <StatCard
-          label="Input tokens"
-          value={summaryQuery.isPending ? "…" : tokenScaleValue(summary?.inputTokens, tokenScale)}
-          detail="Prompt tokens"
-          tone="accent"
-          action={
-            <TokenScaleSwitch
-              label="Input tokens scale"
-              value={summary?.inputTokens}
-              scale={tokenScale}
-              onChange={setTokenScale}
+    <Stack gap="14px">
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: "10px",
+          flexWrap: "wrap",
+          padding: "10px 14px",
+          borderRadius: "12px",
+          border: "1px solid var(--inner-border)",
+          background: "var(--surface-1)",
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", gap: "4px", flexWrap: "wrap" }}>
+          {PERIOD_OPTIONS.map((option) => {
+            const active = period === option.value;
+            return (
+              <button
+                key={option.value}
+                type="button"
+                onClick={() => setParam("period", option.value)}
+                style={{
+                  fontSize: "11.5px",
+                  fontWeight: active ? 700 : 500,
+                  padding: "5px 11px",
+                  borderRadius: "999px",
+                  border: active ? "1px solid var(--accent)" : "1px solid transparent",
+                  background: active ? "var(--accent-soft)" : "transparent",
+                  color: active ? "var(--accent)" : "var(--text-secondary)",
+                  cursor: "pointer",
+                }}
+              >
+                {option.label.replace("Last ", "")}
+              </button>
+            );
+          })}
+        </div>
+        <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+          <div style={{ position: "relative", display: "flex", alignItems: "center", background: "var(--surface-muted)", border: "1px solid var(--inner-border)", borderRadius: "8px", padding: "0 8px", height: "30px", minWidth: "170px" }}>
+            <Search size={12} color="var(--text-tertiary)" style={{ flexShrink: 0 }} />
+            <input
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search model, key, error…"
+              aria-label="Search requests"
+              style={{ width: "100%", background: "transparent", border: "none", outline: "none", fontSize: "11.5px", color: "var(--text-primary)", marginLeft: "6px" }}
             />
-          }
-        />
-        <StatCard
-          label="Cached tokens"
-          value={summaryQuery.isPending ? "…" : tokenScaleValue(summary?.cachedTokens, tokenScale)}
-          detail={
-            summaryQuery.isPending
-              ? "Cache hit rate"
-              : `${summary?.cacheHitRate !== undefined ? Math.round(summary.cacheHitRate * 10) / 10 : 0}% cache hit rate`
-          }
-          tone="purple"
-          icon={<Database size={13} />}
-          action={
-            <TokenScaleSwitch
-              label="Cached tokens scale"
-              value={summary?.cachedTokens}
-              scale={tokenScale}
-              onChange={setTokenScale}
-            />
-          }
-        />
-        <StatCard
-          label="Output tokens"
-          value={summaryQuery.isPending ? "…" : tokenScaleValue(summary?.outputTokens, tokenScale)}
-          detail="Completion tokens"
-          icon={<ArrowUpFromLine size={13} />}
-          action={
-            <TokenScaleSwitch
-              label="Output tokens scale"
-              value={summary?.outputTokens}
-              scale={tokenScale}
-              onChange={setTokenScale}
-            />
-          }
-        />
-        <StatCard
-          label="Est. cost"
-          value={summaryQuery.isPending ? "…" : formatUsd(summary?.estimatedCostUsd)}
-          detail={summary?.partial ? "Estimated · partial" : "Estimated, not billing"}
-          tone="orange"
-          icon={<DollarSign size={13} />}
-        />
+            {searchQuery ? (
+              <button type="button" onClick={() => setSearchQuery("")} aria-label="Clear search" style={{ background: "transparent", border: "none", color: "var(--text-tertiary)", cursor: "pointer", padding: 0, display: "flex" }}>
+                <X size={12} />
+              </button>
+            ) : null}
+          </div>
+          <Select
+            aria-label="Filter by provider"
+            value={providerFilter}
+            size="sm"
+            style={{ width: "auto", minWidth: "130px", flex: "0 0 auto" }}
+            onValueChange={(v) => setProviderFilter(v === "__all__" ? "" : v)}
+            options={[{ value: "__all__", label: "All providers" }, ...providerOptions]}
+          />
+          <Select
+            aria-label="Filter by API key"
+            value={apiKeyFilter}
+            size="sm"
+            style={{ width: "auto", minWidth: "120px", flex: "0 0 auto" }}
+            onValueChange={(v) => setApiKeyFilter(v === "__all__" ? "" : v)}
+            options={[{ value: "__all__", label: "All API keys" }, ...apiKeyOptions]}
+          />
+        </div>
       </div>
 
-      <div className="two-column-grid">
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: "10px" }}>
+        {[
+          {
+            label: "Requests",
+            value: summaryQuery.isPending ? "…" : formatNumber(summary?.requests),
+            sub: `${okRate !== null ? `${okRate}% ok · ` : ""}${flight.count ?? 0} in flight`,
+            subColor: okRate !== null && okRate < 95 ? "var(--orange)" : "var(--green)",
+          },
+          {
+            label: "Input tokens",
+            value: summaryQuery.isPending ? "…" : tokenScaleValue(summary?.inputTokens, tokenScale),
+            sub: `avg ${formatNumber(avgPerReq)} tok / req`,
+            subColor: "var(--text-secondary)",
+          },
+          {
+            label: "Cache hit rate",
+            value: summaryQuery.isPending ? "…" : `${summary?.cacheHitRate !== undefined ? Math.round(summary.cacheHitRate * 10) / 10 : 0}%`,
+            sub: `${tokenScaleValue(summary?.cachedTokens, tokenScale)} cached`,
+            subColor: "var(--purple)",
+          },
+          {
+            label: "Output tokens",
+            value: summaryQuery.isPending ? "…" : tokenScaleValue(summary?.outputTokens, tokenScale),
+            sub: "Completion tokens",
+            subColor: "var(--text-secondary)",
+          },
+          {
+            label: "Est. cost",
+            value: summaryQuery.isPending ? "…" : formatUsd(summary?.estimatedCostUsd),
+            sub: summary?.partial ? "Estimated · partial pricing" : "Estimated · complete",
+            subColor: summary?.partial ? "var(--orange)" : "var(--text-secondary)",
+          },
+        ].map((card) => (
+          <div
+            key={card.label}
+            style={{
+              padding: "12px 14px",
+              borderRadius: "11px",
+              border: "1px solid var(--inner-border)",
+              background: "var(--surface-1)",
+              display: "flex",
+              flexDirection: "column",
+              gap: "4px",
+            }}
+          >
+            <span style={{ fontSize: "10.5px", fontWeight: 600, color: "var(--text-secondary)", letterSpacing: "0.02em" }}>{card.label}</span>
+            <span style={{ fontSize: "22px", fontWeight: 700, color: "var(--text-primary)", fontVariantNumeric: "tabular-nums", lineHeight: 1.15 }}>
+              {card.value}
+            </span>
+            <span style={{ fontSize: "10.5px", color: card.subColor, fontWeight: 500 }}>{card.sub}</span>
+          </div>
+        ))}
+      </div>
 
+      <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1.65fr) minmax(0, 1fr)", gap: "14px", alignItems: "stretch" }}>
+        <Card className={widePanels.has("traffic") ? "grid-span-full" : ""}>
+          <CardHeader
+            title="Traffic"
+            subtitle={`Per bucket · ${periodLabel(period)}`}
+            icon={<Radio size={16} />}
+            action={
+              <PillTabs
+                ariaLabel="Traffic metric"
+                value={metric}
+                onChange={(value) => setParam("metric", value)}
+                options={[
+                  { id: "requests", label: "Requests" },
+                  { id: "tokens", label: "Tokens" },
+                  { id: "cached", label: "Cached" },
+                ]}
+              />
+            }
+          />
+          <CardBody>
+            <ChartPanel period={period} metric={metric} />
+          </CardBody>
+        </Card>
         <BreakdownSnapshot
           period={period}
           dimension={dimension}
@@ -1420,88 +1606,73 @@ export default function Usage(): ReactNode {
           wide={widePanels.has("breakdown")}
           onToggleWide={() => togglePanel(setWidePanels, "breakdown")}
         />
-        <Card
-          className={widePanels.has("traffic") ? "grid-span-full" : ""}
-        >
-          <CardHeader
-            title="Traffic"
-            subtitle={`Requests per bucket · ${periodLabel(period)}`}
-            icon={<Radio size={16} />}
-            leading={
-              <PanelWidthToggle
-                label="Traffic"
-                wide={widePanels.has("traffic")}
-                onToggleWide={() => togglePanel(setWidePanels, "traffic")}
-              />
-            }
-            action={
-              <Inline gap="6px" style={{ flexWrap: "wrap" }}>
-                <PillTabs
-                  ariaLabel="Traffic metric"
-                  value={metric}
-                  onChange={(value) => setParam("metric", value)}
-                  options={[
-                    { id: "requests", label: "Requests" },
-                    { id: "tokens", label: "Tokens" },
-                    { id: "cached", label: "Cached" },
-                  ]}
-                />
-                <Select
-                  aria-label="Period"
-                  value={period}
-                  size="sm"
-                  style={{ width: "auto", minWidth: "92px", flex: "0 0 auto" }}
-                  onValueChange={(value) => setParam("period", value)}
-                  options={PERIOD_OPTIONS.map((option) => ({ value: option.value, label: option.label }))}
-                />
-              </Inline>
-            }
-          />
-          <CardBody>
-            <ChartPanel period={period} metric={metric} />
-          </CardBody>
-        </Card>
       </div>
 
       <Card>
         <CardHeader
           title="Requests"
-          subtitle={`Most recent first · ${requestItems.length} entries · updates live · open a row to inspect`}
+          subtitle={`Most recent first · showing ${filteredRequestItems.length} of ${requestItems.length} loaded · open a row to inspect`}
           subtitleAddon={
             <div className="usage-status-filters" role="group" aria-label="Filter requests by HTTP status">
-              {[
-                { status: 200, label: "200 OK" },
-                { status: 499, label: "499" },
-                { status: 503, label: "503" },
-              ]
-                .filter(({ status }) => countForStatus(status) > 0)
-                .map(({ status, label }) => (
+              <button
+                type="button"
+                className="usage-status-filter"
+                aria-pressed={requestStatusFilter === null && errorGroupFilter === "all"}
+                onClick={() => {
+                  setRequestStatusFilter(null);
+                  setErrorGroupFilter("all");
+                }}
+              >
+                All
+              </button>
+              <button
+                type="button"
+                className="usage-status-filter"
+                aria-pressed={errorGroupFilter === "ok"}
+                onClick={() => {
+                  setRequestStatusFilter(null);
+                  setErrorGroupFilter((v) => (v === "ok" ? "all" : "ok"));
+                }}
+              >
+                2xx
+              </button>
+              <button
+                type="button"
+                className="usage-status-filter"
+                aria-pressed={errorGroupFilter === "err"}
+                onClick={() => {
+                  setRequestStatusFilter(null);
+                  setErrorGroupFilter((v) => (v === "err" ? "all" : "err"));
+                }}
+              >
+                4xx/5xx
+              </button>
+              {(summary?.statusCounts ?? [])
+                .filter((item) => item.status !== 200 && item.count > 0)
+                .slice(0, 4)
+                .map((item) => (
                   <button
-                    key={status}
+                    key={item.status}
                     type="button"
                     className="usage-status-filter"
-                    data-status={status}
-                    aria-pressed={requestStatusFilter === status}
-                    aria-label={`Filter ${label}: ${formatNumber(countForStatus(status))} requests`}
-                    title={`Show ${formatNumber(countForStatus(status))} requests with HTTP ${status}`}
-                    onClick={() => toggleRequestStatus(status)}
+                    data-status={item.status}
+                    aria-pressed={requestStatusFilter === item.status}
+                    onClick={() => toggleRequestStatus(item.status)}
                   >
-                    <span>{label}</span>
-                    <span className="usage-status-filter-count">
-                      {formatNumber(countForStatus(status))}
-                    </span>
+                    <span>{item.status}</span>
+                    <span className="usage-status-filter-count">{formatNumber(item.count)}</span>
                   </button>
                 ))}
             </div>
           }
           icon={<Activity size={16} />}
           action={
-            <Inline gap="12px" align="center" wrap>
+            <Inline gap="8px" align="center" wrap>
               <Select
                 aria-label="Access scope"
                 value={accessScope}
                 size="sm"
-                style={{ width: "auto", minWidth: "128px", flex: "0 0 auto" }}
+                style={{ width: "auto", minWidth: "118px", flex: "0 0 auto" }}
                 onValueChange={(value) => applyAccessScope(value === "shared" ? "shared" : "all")}
                 options={[
                   { value: "all", label: "All requests" },
@@ -1513,7 +1684,7 @@ export default function Usage(): ReactNode {
                   aria-label="Share template"
                   value={parentKeyId}
                   size="sm"
-                  style={{ width: "auto", minWidth: "160px", flex: "0 0 auto" }}
+                  style={{ width: "auto", minWidth: "140px", flex: "0 0 auto" }}
                   onValueChange={applyShareTemplate}
                   options={[
                     { value: "", label: "All templates" },
@@ -1530,7 +1701,7 @@ export default function Usage(): ReactNode {
                   value={childKeyId}
                   size="sm"
                   disabled={sharedKeysQuery.isPending}
-                  style={{ width: "auto", minWidth: "150px", flex: "0 0 auto" }}
+                  style={{ width: "auto", minWidth: "130px", flex: "0 0 auto" }}
                   onValueChange={applyChildKey}
                   options={[
                     { value: "", label: "All keys" },
@@ -1546,16 +1717,14 @@ export default function Usage(): ReactNode {
                 size="sm"
                 icon={hideProviderName ? <EyeOff size={13} /> : <Eye size={13} />}
                 onClick={toggleHideProviderName}
-                title={hideProviderName ? "Show real provider names" : "Mask provider names as Mysterious"}
+                title={hideProviderName ? "Show real provider names" : "Mask provider names"}
                 style={{ fontSize: "11px", height: "26px", padding: "0 8px", color: "var(--text-secondary)" }}
-              >
-                {hideProviderName ? "Masked" : "Mask"}
-              </Button>
+              />
               <InFlightPill count={flight.count} live={flight.live} />
             </Inline>
           }
         />
-        <CardBody style={{ padding: 0 }}>
+        <CardBody style={{ padding: "0 14px 14px" }}>
           {requestsQuery.isPending && requestItems.length === 0 ? (
             <div style={{ padding: "20px" }}>
               <LoadingState label="Loading requests…" />
@@ -1564,124 +1733,162 @@ export default function Usage(): ReactNode {
             <div style={{ padding: "20px" }}>
               <ErrorState message="Could not load recent requests." onRetry={() => void requestsQuery.refetch()} />
             </div>
-          ) : requestItems.length === 0 ? (
+          ) : filteredRequestItems.length === 0 ? (
             <div style={{ padding: "20px" }}>
               <EmptyState
-                title="No requests recorded for this period"
-                message="Route requests through the gateway to populate the table."
+                title="No matching requests"
+                message={requestItems.length > 0 ? "Clear the search or filter pills to see more rows." : "Route requests through the gateway to populate the table."}
                 icon={<Activity size={20} />}
               />
             </div>
           ) : (
             <div
               onScroll={handleTableScroll}
-              style={{ maxHeight: "445px", overflow: "auto", borderRadius: "10px", border: "1px solid var(--inner-border)" }}
+              style={{ maxHeight: "480px", overflow: "auto", borderRadius: "10px", border: "1px solid var(--inner-border)" }}
             >
-              <DataTable headers={["Time", "Provider/model", "Status", "Tokens", "Cache (of input)", "TTFT", "tps", "Dur"]}>
-                {requestItems.map((row) => {
-                  const isNew = newRowIds.has(row.requestId);
-                  return (
-                    <tr
-                      key={row.requestId}
-                      onClick={() => setSelectedId(row.requestId)}
-                      style={{
-                        cursor: "pointer",
-                        background: isNew ? "color-mix(in srgb, var(--accent) 14%, transparent)" : undefined,
-                        transition: "background-color var(--dur-macro) var(--ease-spring)",
-                      }}
-                    >
-                    <td style={{ fontSize: "11.5px", color: "var(--text-tertiary)", whiteSpace: "nowrap" }}>
-                      {formatTime(row.startedAt)}
-                    </td>
-                    <td style={{ maxWidth: "210px" }}>
-                      <div style={{ display: "flex", alignItems: "center", gap: "6px", minWidth: 0 }}>
-                        <span
-                          className="truncate"
-                          title={row.providerId ?? "—"}
-                          style={{ fontSize: "12px", fontWeight: 600 }}
-                        >
-                          {hideProviderName ? "Mysterious" : row.providerId ? providerDisplayName(row.providerId) : "—"}
-                        </span>
-                      </div>
-                      <div
-                        className="truncate"
-                        title={row.model ?? "—"}
+              <table className="data-table" style={{ width: "100%", minWidth: "1240px", borderCollapse: "collapse", fontSize: "11.5px" }}>
+                <thead>
+                  <tr>
+                    {[
+                      { label: "Time", align: "left" },
+                      { label: "Provider / model", align: "left" },
+                      { label: "Status", align: "left" },
+                      { label: "API key / client", align: "left" },
+                      { label: "In / Out / Total", align: "right" },
+                      { label: "Cached (of input)", align: "right" },
+                      { label: "TTFT", align: "right" },
+                      { label: "Speed", align: "right" },
+                      { label: "Duration", align: "right" },
+                      { label: "Est. cost", align: "right" },
+                    ].map((col) => (
+                      <th
+                        key={col.label}
+                        scope="col"
                         style={{
-                          fontFamily: "var(--font-mono)",
-                          fontSize: "11px",
+                          textAlign: col.align as "left" | "right",
+                          padding: "10px",
+                          fontSize: "10.5px",
+                          fontWeight: 600,
                           color: "var(--text-tertiary)",
-                          marginTop: "1px",
+                          background: "var(--surface-1)",
+                          position: "sticky",
+                          top: 0,
+                          zIndex: 1,
+                          whiteSpace: "nowrap",
+                          borderBottom: "1px solid var(--inner-border)",
                         }}
                       >
-                        {hideProviderName && row.model && row.model.includes("/")
-                          ? row.model.slice(row.model.indexOf("/") + 1)
-                          : row.model ?? "—"}
-                      </div>
-                    </td>
-                    <td style={{ whiteSpace: "nowrap", fontSize: "11px" }}>
-                      <div>
-                        <span
-                          style={{
-                            display: "inline-block",
-                            minWidth: "13ch",
-                            fontFamily: "var(--font-mono)",
-                            color: "var(--text-secondary)",
-                          }}
-                        >
-                          {row.mode === "stream" ? "streaming" : "non-streaming"}
-                        </span>
-                        {" - "}
-                        <StatusCodeWithExplainer
-                          status={row.status}
-                          errorKind={row.errorKind}
-                          httpStatus={row.httpStatus}
-                        />
-                      </div>
-                      <div
-                        className="truncate"
-                        title={row.userAgent ?? row.clientName ?? "—"}
+                        {col.label}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredRequestItems.map((row) => {
+                    const isNew = newRowIds.has(row.requestId);
+                    const cached = row.cachedTokens ?? 0;
+                    const inTok = row.inputTokens ?? 0;
+                    const cachePct = cached > 0 && inTok > 0 ? Math.round((cached / inTok) * 100) : 0;
+                    const provLabel = hideProviderName ? "Mysterious" : row.providerId ? providerDisplayName(row.providerId) : "—";
+                    const modelFull = row.model ?? "—";
+                    return (
+                      <tr
+                        key={row.requestId}
+                        onClick={() => setSelectedId(row.requestId)}
                         style={{
-                          fontFamily: "var(--font-mono)",
-                          fontSize: "11px",
-                          color: "var(--text-tertiary)",
-                          marginTop: "1px",
-                          maxWidth: "220px",
+                          cursor: "pointer",
+                          background: isNew ? "color-mix(in srgb, #60a5fa 14%, transparent)" : "transparent",
+                          borderBottom: "1px solid color-mix(in srgb, var(--inner-border) 65%, transparent)",
                         }}
                       >
-                        {protocolLabel(row.surface)} - {row.clientName ?? row.userAgent ?? "—"}
-                      </div>
-                    </td>
-                    <td style={{ fontFamily: "var(--font-mono)", fontSize: "11px", whiteSpace: "nowrap", textAlign: "right", fontVariantNumeric: "tabular-nums" }}>
-                      <span style={{ display: "inline-flex", alignItems: "center", gap: "3px", color: "var(--text-secondary)" }}>
-                        <ArrowUp size={10} aria-label="Input tokens" /> {formatNumber(row.inputTokens)}
-                      </span>
-                      {" "}
-                      <span style={{ display: "inline-flex", alignItems: "center", gap: "3px", color: "var(--text-secondary)" }}>
-                        <ArrowDown size={10} aria-label="Output tokens" /> {formatNumber(row.outputTokens)}
-                      </span>
-                      {" "}
-                      <span style={{ display: "inline-flex", alignItems: "center", gap: "3px", fontWeight: 700 }}>
-                        <Sigma size={10} aria-label="Total tokens" /> {formatNumber(row.totalTokens)}
-                      </span>
-                    </td>
-                    <td style={{ fontFamily: "var(--font-mono)", fontSize: "11.5px", textAlign: "right", color: "var(--text-secondary)" }}>
-                      {row.cachedTokens !== undefined && row.cachedTokens > 0
-                        ? `${formatNumber(row.cachedTokens)} / ${formatNumber(row.inputTokens)}`
-                        : formatNumber(row.cachedTokens ?? 0)}
-                    </td>
-                    <td style={{ fontFamily: "var(--font-mono)", fontSize: "11.5px", textAlign: "right", color: "var(--text-secondary)" }}>
-                      {formatDuration(row.ttfbMs)}
-                    </td>
-                    <td style={{ fontFamily: "var(--font-mono)", fontSize: "11.5px", textAlign: "right", color: "var(--text-secondary)", whiteSpace: "nowrap" }}>
-                      {formatSpeed(row.tokensPerSec)}
-                    </td>
-                    <td style={{ fontFamily: "var(--font-mono)", fontSize: "11.5px", textAlign: "right", color: "var(--text-secondary)" }}>
-                      {formatDuration(row.durationMs)}
-                    </td>
-                    </tr>
-                  );
-                })}
-              </DataTable>
+                        <td style={{ padding: "9px 10px", whiteSpace: "nowrap", color: "var(--text-secondary)", fontFamily: "var(--font-mono)", fontSize: "11px", verticalAlign: "top" }}>
+                          <div>{formatTime(row.startedAt)}</div>
+                          <div style={{ fontSize: "9.5px", color: "var(--text-tertiary)", marginTop: "2px" }}>{formatDateTime(row.startedAt).split(",")[0]}</div>
+                        </td>
+                        <td style={{ padding: "9px 10px", maxWidth: "260px", verticalAlign: "top" }}>
+                          <div style={{ display: "flex", alignItems: "center", gap: "7px" }}>
+                            <span className="truncate" title={row.providerId ?? "—"} style={{ fontSize: "12px", fontWeight: 700, color: "var(--text-primary)" }}>
+                              {provLabel}
+                            </span>
+                            {row.providerId ? (
+                              <ProviderIcon icon={row.providerId} name={provLabel} size={20} style={{ borderRadius: "5px" }} />
+                            ) : null}
+                          </div>
+                          <div style={{ display: "flex", alignItems: "center", gap: "6px", marginTop: "3px", minWidth: 0 }}>
+                            {modelFull !== "—" ? <ModelBrandIcon text={modelFull} size={18} /> : null}
+                            <span
+                              className="truncate"
+                              title={modelFull}
+                              style={{ fontFamily: "var(--font-mono)", fontSize: "11px", color: "var(--text-secondary)", minWidth: 0 }}
+                            >
+                              {hideProviderName && modelFull.includes("/") ? modelFull.slice(modelFull.indexOf("/") + 1) : modelFull}
+                            </span>
+                          </div>
+                          <div style={{ fontSize: "10px", color: "var(--text-tertiary)", marginTop: "2px" }}>
+                            {protocolLabel(row.surface)} · {row.mode === "stream" ? "streaming" : "non-streaming"}
+                          </div>
+                        </td>
+                        <td style={{ padding: "9px 10px", whiteSpace: "nowrap", verticalAlign: "top" }}>
+                          <div style={{ fontSize: "11.5px" }}>
+                            <StatusCodeWithExplainer status={row.status} errorKind={row.errorKind} httpStatus={row.httpStatus} />
+                          </div>
+                          <div
+                            className="truncate"
+                            title={row.errorKind ?? row.errorOrigin ?? ""}
+                            style={{ fontFamily: "var(--font-mono)", fontSize: "10px", color: row.errorKind ? "var(--red)" : "var(--text-tertiary)", marginTop: "2px", maxWidth: "180px" }}
+                          >
+                            {row.errorKind ? `${row.errorKind}${row.errorOrigin ? ` (${row.errorOrigin})` : ""}` : row.status}
+                          </div>
+                        </td>
+                        <td style={{ padding: "9px 10px", maxWidth: "200px", verticalAlign: "top" }}>
+                          <div className="truncate" style={{ fontSize: "11.5px", fontWeight: 600, color: "var(--text-secondary)" }} title={row.apiKeyLabel ?? row.apiKeyId ?? "—"}>
+                            {row.apiKeyLabel ?? (row.apiKeyId ? `${row.apiKeyId.slice(0, 8)}…` : "Direct / —")}
+                          </div>
+                          <div className="truncate" title={row.userAgent ?? row.clientName ?? "—"} style={{ fontFamily: "var(--font-mono)", fontSize: "10px", color: "var(--text-tertiary)", marginTop: "2px" }}>
+                            {row.clientName ?? row.userAgent ?? row.clientIp ?? "—"}
+                            {row.clientName && row.clientIp ? ` · ${row.clientIp}` : ""}
+                          </div>
+                        </td>
+                        <td style={{ padding: "9px 10px", textAlign: "right", fontFamily: "var(--font-mono)", fontSize: "11px", whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums", verticalAlign: "top" }}>
+                          <div style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}>
+                            <span style={{ display: "inline-flex", alignItems: "center", gap: "2px", color: "var(--text-primary)", fontWeight: 600 }} title="Input tokens">
+                              <ArrowUp size={10} color="var(--teal)" /> {formatNumber(row.inputTokens)}
+                            </span>
+                            <span style={{ display: "inline-flex", alignItems: "center", gap: "2px", color: "var(--orange)", fontWeight: 600 }} title="Output tokens">
+                              <ArrowDown size={10} /> {formatNumber(row.outputTokens)}
+                            </span>
+                          </div>
+                          <div style={{ fontSize: "10px", color: "var(--text-tertiary)", marginTop: "2px" }}>
+                            total {formatNumber(row.totalTokens ?? (inTok + (row.outputTokens ?? 0)))}
+                            {row.reasoningTokens ? ` · think ${formatNumber(row.reasoningTokens)}` : ""}
+                          </div>
+                        </td>
+                        <td style={{ padding: "9px 10px", textAlign: "right", fontFamily: "var(--font-mono)", fontSize: "11px", whiteSpace: "nowrap", verticalAlign: "top" }}>
+                          <div style={{ color: cached > 0 ? "var(--purple)" : "var(--text-tertiary)", fontWeight: cached > 0 ? 600 : 400 }}>
+                            {formatNumber(cached)}
+                            {inTok > 0 ? <span style={{ color: "var(--text-tertiary)", fontWeight: 400 }}> / {formatNumber(inTok)}</span> : null}
+                          </div>
+                          <div style={{ fontSize: "10px", color: "var(--text-tertiary)", marginTop: "2px" }}>
+                            {cached > 0 && cachePct > 0 ? `${cachePct}% hit` : "no cache"}
+                          </div>
+                        </td>
+                        <td style={{ padding: "9px 10px", textAlign: "right", fontFamily: "var(--font-mono)", fontSize: "11px", color: "var(--text-secondary)", whiteSpace: "nowrap", verticalAlign: "top" }}>
+                          {formatDuration(row.ttfbMs)}
+                        </td>
+                        <td style={{ padding: "9px 10px", textAlign: "right", fontFamily: "var(--font-mono)", fontSize: "11px", color: "var(--text-secondary)", whiteSpace: "nowrap", verticalAlign: "top" }}>
+                          {row.tokensPerSec ? formatSpeed(row.tokensPerSec) : "—"}
+                        </td>
+                        <td style={{ padding: "9px 10px", textAlign: "right", fontFamily: "var(--font-mono)", fontSize: "11px", color: "var(--text-secondary)", whiteSpace: "nowrap", verticalAlign: "top" }}>
+                          {formatDuration(row.durationMs)}
+                        </td>
+                        <td style={{ padding: "9px 10px", textAlign: "right", fontFamily: "var(--font-mono)", fontSize: "11px", color: row.estimatedCost && row.estimatedCost > 0 ? "var(--orange)" : "var(--text-tertiary)", whiteSpace: "nowrap", verticalAlign: "top" }}>
+                          {row.estimatedCost && row.estimatedCost > 0 ? formatUsd(row.estimatedCost) : "—"}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
           )}
         </CardBody>

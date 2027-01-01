@@ -144,14 +144,24 @@ export function validateCompatibilityProfile(profile: CompatibilityProfile): voi
     const httpsOk = typeof value === "string" && value.startsWith("https://") && value.length <= 2048;
     const dataOk =
       typeof value === "string" &&
-      /^data:image\/(png|webp|gif|jpeg);base64,[A-Za-z0-9+/=]+$/.test(value) &&
+      /^data:image\/(png|webp|gif|jpeg|svg\+xml);base64,[A-Za-z0-9+/=]+$/.test(value) &&
       value.length <= 400_000;
     if (!httpsOk && !dataOk) {
       throw new GatewayError(
         "invalid_request",
         400,
-        "iconUrl must be an https URL or a data:image/{png,webp,gif,jpeg} base64 URL (max ~300 KB)",
+        "iconUrl must be an https URL or a data:image/{png,webp,gif,jpeg,svg+xml} base64 URL (max ~300 KB)",
       );
+    }
+    if (dataOk && value.startsWith("data:image/svg+xml;base64,")) {
+      const decoded = Buffer.from(value.slice("data:image/svg+xml;base64,".length), "base64").toString("utf8");
+      if (!/<svg[\s>]/i.test(decoded) || /<script\b|\son\w+\s*=|javascript:/i.test(decoded)) {
+        throw new GatewayError(
+          "invalid_request",
+          400,
+          "iconUrl SVG data URL contains invalid markup or unsafe script/event handlers",
+        );
+      }
     }
   }
   if (profile.userAgent !== undefined) {

@@ -163,6 +163,20 @@ test("accepts presentation-only fields it shape-validates", () => {
   } as never);
 });
 
+test("accepts clean SVG iconUrl data URLs and rejects script-bearing SVGs", () => {
+  const cleanSvg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#38bdf8"/></svg>', "utf8").toString("base64");
+  validateCompatibilityProfile({
+    iconUrl: `data:image/svg+xml;base64,${cleanSvg}`,
+  } as never);
+
+  const badSvg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>', "utf8").toString("base64");
+  expect(() =>
+    validateCompatibilityProfile({
+      iconUrl: `data:image/svg+xml;base64,${badSvg}`,
+    } as never),
+  ).toThrow(/SVG/);
+});
+
 /**
  * The runtime-reader whitelist is the second gate a profile passes: a field the
  * shape validator accepts must also be admitted here, or every console save
